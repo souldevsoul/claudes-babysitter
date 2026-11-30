@@ -2,6 +2,36 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 5.9.0 — the payment provider's basic domain requests (2026-11-30)
+
+**New: Provider basics (BDR-NN).** The payment provider's onboarding review of 2026-11-30 listed basic requirements
+for every site. Each has a stable code, BDR-01…26 (nexus/BASIC_DOMAIN_REQUESTS_PLAN.md); the same codes are on the
+Nexus factory checklist (section `basic-domain`) and in the site-monitor "Provider basics" nightly group.
+
+- **The rules** — `lib/provider-basics.js`, generated from site-monitor `lib/checklist/provider-rules.ts` (dd9fec6) so the
+  pre-review check and the nightly monitor judge the same way. Regenerate it; don't edit it.
+- **The checks** (`playwright/provider.spec.js`, once at desktop-1440):
+  - copy on every public route: BDR-01 no "marketplace"/"platform" (the mandated ODR sentence is allowed), BDR-04 no
+    "payments are unavailable", BDR-05 English only (`<html lang="en">`, no hreflang alternates, no switcher in the
+    header/footer), BDR-06 no CIS currency or flag pre-selected or first, BDR-19 the maximum top-up not featured;
+  - the sign-up form: BDR-02 Cyrillic typed into each text field must be refused by the client (typed only, never
+    submitted; `playwright/checks/provider.js`), BDR-03 no CIS defaults (+7, Moscow, Almaty…), BDR-14 a
+    country-of-residence select, BDR-16 a date-of-birth field must have an 18+ `max`;
+  - BDR-17 the contact form has a required consent tickbox linking the Privacy Policy;
+  - BDR-13 no public specialist catalogue route (/specialists, /experts, /coaches…);
+  - the legal pack per company country (EE/PL/IE/GB, nexus-brain/references/jurisdiction-legal-pack.md): BDR-22/23
+    Terms (withdrawal right, national law, "reasonable care and skill", disputes body, the ODR-closed sentence),
+    BDR-24 Refund, BDR-25 Privacy (data-protection authority), BDR-26 Cookies (Art. 5(3) + national act), BDR-15 the
+    AI-pricing sentence, BDR-21 Polish company details (KRS, NIP, court, capital).
+- **Config** `provider`: `country` (default EE, the placeholder default), `aiPriced`, `polishCompany`, `specialists`
+  (default: the product has a non-admin role), `skip: ["BDR-NN"]`.
+- **Not checked here:** the server half of BDR-02/16/17 (the API refusing Cyrillic, an under-18 DOB, a contact post
+  without consent), BDR-07…12 (the specialist cabinet: needs the role's credentials; FM16 covers separate doors), and
+  BDR-18/20 (money: Gor's cents loop).
+- Fixtures `test/fixtures/provider-basics`: pages captured from live sites on 2026-11-30 that fail today (cipher,
+  facetai, arcanum, frameflow, skinmeister, truelogos, forge, flux, gank, cloudrig, gamepc); `test/provider-basics.test.mjs`
+  (in `npm run test:forms`) also proves pack-compliant text and a Latin-only sign-up field pass.
+
 ## 5.8.1 — no browser outlives its run (2026-11-16)
 
 - A run that was killed outright (the 15 s SIGKILL fallback, a wrapper's SIGKILL, a closed terminal) left its headless Chromes running under launchd, about 700 MB each. They piled up across runs: on a 17 GB Mac four of them plus a live run pushed swap to 15 GB and filled the disk. `babysitter e2e` and `babysitter test` now close such orphans before a run starts and after it ends, including when the run is stopped by a signal (`lib/reap.js`). An orphan is a headless Chrome with launchd as parent and a Playwright temporary profile, so the user's own Chrome, the Playwright MCP browser and another run that is still going are never touched. `BABYSITTER_NO_REAP=1` turns the sweep off.
