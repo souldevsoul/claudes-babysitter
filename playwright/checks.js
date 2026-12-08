@@ -377,12 +377,46 @@ export const illegibleText = (page, allowLightWeights = false, root = null) => p
         return { hard: out, eye };
     const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
     const seen = new Set();
+    // 5.9.0: PAINTED TEXT IS JUDGED, EXPOSED OR NOT. __uiVisible drops everything under aria-hidden, so decorative
+    // words a person still reads (a ghost "01" behind a step, a mockup's caption, a marquee copy) at 1.1:1 and 2.0:1
+    // passed on HOLDLINE / VETTED (tester cards, 2026-12). aria-hidden says "not for a screen reader", not "invisible".
+    // Still skipped: sr-only / [hidden], no box, zero opacity (below), off the screen sideways, an inactive slide its
+    // clipping viewport shows nothing of, and whatever a modal (Radix hideOthers, inert) has put behind itself.
+    const vw = document.documentElement.clientWidth;
+    const modalOpen = Array.from(document.querySelectorAll('[aria-modal="true"], dialog[open]')).some((d) => window.__uiPainted(d));
+    const paintedDecor = (el) => {
+        if (!el.closest('[aria-hidden="true"]') || el.closest('.sr-only, [hidden], [inert], [data-aria-hidden="true"]'))
+            return false;
+        if (modalOpen && !el.closest('[aria-modal="true"], dialog[open]'))
+            return false; // the page behind an open dialog: hidden from the tree by the dialog, dimmed by its overlay
+        const r = el.getBoundingClientRect();
+        if (r.width <= 1 || r.height <= 1 || r.right <= 0 || r.left >= vw)
+            return false;
+        const cs = getComputedStyle(el);
+        if (cs.visibility === "hidden" || cs.display === "none")
+            return false;
+        if (/rect\(0(px)?,? 0(px)?,? 0(px)?,? 0(px)?\)/.test(cs.clip) || /inset\(50%\)|circle\(0/.test(cs.clipPath))
+            return false;
+        for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+            const s = getComputedStyle(a);
+            if (!/hidden|clip|auto|scroll/.test(s.overflowX + s.overflowY))
+                continue;
+            const b = a.getBoundingClientRect();
+            if (r.right <= b.left + 1 || r.left >= b.right - 1 || r.bottom <= b.top + 1 || r.top >= b.bottom - 1)
+                return false; // a slide parked outside its carousel's viewport
+        }
+        return true;
+    };
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
         const el = n.parentElement;
         if (!el || seen.has(el) || !(n.textContent || "").trim())
             continue;
         seen.add(el);
-        if (!window.__uiVisible(el) || el.closest("svg, script, style, noscript"))
+        if (el.closest("svg, script, style, noscript"))
+            continue;
+        // decorative (aria-hidden) text: contrast only — its size and weight are the design's (a mockup's 9px chrome)
+        const decor = !window.__uiVisible(el) && paintedDecor(el);
+        if (!decor && !window.__uiVisible(el))
             continue;
         if (el.closest('[disabled], [aria-disabled="true"]'))
             continue; // disabled state has its own rule (1.17)
@@ -406,10 +440,10 @@ export const illegibleText = (page, allowLightWeights = false, root = null) => p
         const words = (el.innerText || el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40);
         const quoted = words ? `: "${words}"` : "";
         const bad = [];
-        if (size < 12)
+        if (size < 12 && !decor)
             bad.push(`text ${size}px, under the 12px minimum${quoted}`);
         // 6.4: body/nav text — weight ≥400 below 16px, ≥300 from 16px; display type ≥24px free. Projects may opt out (allow.lightWeights).
-        if (!allowLightWeights && size < 24 && (weight < 300 || (weight < 400 && size < 16)))
+        if (!decor && !allowLightWeights && size < 24 && (weight < 300 || (weight < 400 && size < 16)))
             bad.push(`weight ${weight} at ${size}px, under 400${quoted}`);
         // fully transparent through an ancestor (a reveal-on-scroll block not yet revealed, a closed tooltip):
         // nobody can read it, so there is no contrast to judge — visibility is not this check's question
@@ -432,7 +466,7 @@ export const illegibleText = (page, allowLightWeights = false, root = null) => p
             if (clipText || overImage)
                 eye.push({ what: `contrast ${clipText ? "of gradient-filled text" : "over image/gradient"} cannot be measured (${ratio.toFixed(2)}:1 vs solid) — check by eye`, where: window.__uiDescribe(el), selector: window.__uiSelector(el), human: window.__uiHuman(el) });
             else
-                bad.push(`contrast ${ratio.toFixed(2)}:1${opacity < 0.95 ? ` (opacity ${opacity.toFixed(2)} included)` : ""}`);
+                bad.push(`contrast ${ratio.toFixed(2)}:1${opacity < 0.95 ? ` (opacity ${opacity.toFixed(2)} included)` : ""}${decor ? ` on decorative (aria-hidden) text that is still painted${quoted}` : ""}`);
         }
         if (bad.length)
             out.push({ what: `${bad.join(", ")} [6.4]`, where: window.__uiDescribe(el), selector: window.__uiSelector(el), human: window.__uiHuman(el) });
@@ -445,8 +479,13 @@ export const illegibleText = (page, allowLightWeights = false, root = null) => p
 // how emoji-as-icons are written: only display:none / visibility:hidden / no box / [hidden] / sr-only clips hide it.
 // (truelogos.pro, 2026-10: emoji chips in aria-hidden spans inside whileInView reveals that replay were missed.)
 export const emoji = (page) => page.evaluate(() => {
-    const re = /\p{Extended_Pictographic}/u;
-    const ok = new Set(["©", "®", "™"]);
+    // 5.9.0: Extended_Pictographic misses the dingbats used as icons ("❚❚" pause bars U+275A on WALKTHRU, ✓ ✦ ➜): the
+    // Misc Symbols, Dingbats and Misc Symbols-and-Arrows blocks count too. Text marks stay allowed: © ® ™, the Arrows
+    // block (→ in "Next →"), ‼ ⁉ ℹ, the ornamental quotes / brackets and circled digits (U+275B–U+2793). Same set as
+    // the ui/no-emoji lint rule.
+    const re = /[\p{Extended_Pictographic}\u2600-\u27BF\u2B00-\u2BFF]/u;
+    const textMark = /[©®™\u2190-\u21FF\u203C\u2049\u2139\u275B-\u2793]/u;
+    const ok = { has: (c) => textMark.test(c) };
     const out = [];
     const present = (el) => {
         if (el.closest("[hidden], .sr-only, script, style, noscript, template"))

@@ -19,6 +19,11 @@
 //   1.6  hoverEdge            hover draws an uneven edge / moves the card (Kindred 1rto89)
 //   1.11 brandMark            footer logo = header logo, favicon = the mark, manifest = the brand (Kindred kytm39, bmlrc4)
 //   B5   customAmountTile     the top-up dialog's custom amount is a tile like the packages (Kindred c25ux3)
+//   5.9.0 (tester cards, HOLDLINE / VETTED / WALKTHRU / SHORTLIST, 2026-12):
+//   2.14 visualClipped        a picture / mockup over 64px cut by a card that clips — soft
+//   2.25 tapTargets           a control under 40×40 px of hit area on a phone
+//   1.23 stretchedButton      one CTA stretched across its column while its siblings hug their label
+//   2.26 floatingOffCentre    a floating banner / toast bar with unequal left and right insets
 import { decided } from "../skip.js";
 import { AUTH_FLOW_RE } from "../acceptance.js";
 
@@ -715,3 +720,216 @@ export const customAmountTile = (page, { customAmount = true } = {}) => page.eva
   }
   return out;
 }, customAmount);
+
+/* ───────── 5.9.0 — tester misses (HOLDLINE, VETTED, WALKTHRU, SHORTLIST, 6–8 Dec 2026) ───────── */
+
+/* 2.14 a picture cut by a card that clips. iconClipped stops at 64px, so a phone mockup whose bottom 40px a card's
+   overflow:hidden cut off was never looked at (tester card, 2026-12). Any img / svg / picture / video / canvas / figure
+   / mockup over 64px cut by more than 8px by a clipping ancestor narrower than the screen is reported — soft: a crop
+   can be the design. Deliberate crops are left out: object-fit cover/contain, a picture at least as large as the box
+   in both directions (a background crop), an absolutely placed decoration (aria-hidden, alt="", or behind the
+   content), a round mask, a carousel / marquee track, anything inside a scroller. One finding per clipping box. */
+export const visualClipped = (page, { minCut = 8 } = {}) => page.evaluate((minCut) => {
+  const W = window;
+  const out = [];
+  const vw = document.documentElement.clientWidth;
+  const SEL = "img, svg, picture, video, canvas, figure, [class*=mockup i], [class*=device i], [data-mockup]";
+  const seenBox = new Set();
+  const cand = Array.from(document.querySelectorAll(SEL)).filter((el) => !el.parentElement?.closest("svg") && !(el.tagName === "IMG" && el.parentElement?.closest("picture"))).slice(0, 600);
+  for (const el of cand) {
+    if (!W.__uiPainted(el) || el.closest("[hidden], .sr-only")) continue;
+    const r = el.getBoundingClientRect();
+    if (Math.max(r.width, r.height) <= 64 || Math.min(r.width, r.height) < 24) continue;
+    const cs = getComputedStyle(el);
+    if (/^(IMG|VIDEO)$/.test(el.tagName) && /cover|contain/.test(cs.objectFit)) continue;
+    let decorative = false;
+    for (let e = el, i = 0; e && e !== document.body && i < 4 && !decorative; e = e.parentElement, i++) {
+      const s = getComputedStyle(e);
+      if (/absolute|fixed/.test(s.position) && (e.closest('[aria-hidden="true"], [role=presentation], [role=none]') || (el.tagName === "IMG" && el.getAttribute("alt") === "") || parseInt(s.zIndex, 10) < 0 || s.pointerEvents === "none")) decorative = true;
+    }
+    if (decorative) continue;
+    for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const as = getComputedStyle(a);
+      if (/auto|scroll/.test(as.overflowX + as.overflowY)) break;
+      if (!/hidden|clip/.test(as.overflowX + as.overflowY)) continue;
+      const b = a.getBoundingClientRect();
+      if (b.width >= vw - 2) break; // a page-wide wrapper that stops sideways scroll: a bleed to the screen edge
+      if (parseFloat(as.borderTopLeftRadius) >= Math.min(b.width, b.height) / 2 - 1) break; // a round mask
+      if (a.scrollWidth - a.clientWidth >= r.width - 1 && r.width < b.width) break; // a carousel's viewport
+      if (r.width >= b.width - 1 && r.height >= b.height - 1) break; // covers the box: a background crop
+      const cut = Math.max(b.left - r.left, r.right - b.right, b.top - r.top, r.bottom - b.bottom);
+      const vis = Math.max(0, Math.min(r.right, b.right) - Math.max(r.left, b.left)) * Math.max(0, Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top));
+      if (cut > minCut && vis >= 0.3 * r.width * r.height && !seenBox.has(a)) {
+        seenBox.add(a);
+        const kind = el.tagName === "IMG" || el.tagName === "PICTURE" ? "picture" : el.tagName.toLowerCase();
+        out.push({ what: `a ${Math.round(r.width)}×${Math.round(r.height)}px ${kind} is cut by ${Math.round(cut)}px by the edge of a box that clips (${W.__uiDescribe(a).slice(0, 60)}) — give it room, or crop it on purpose (object-fit: cover in its own box) [2.14]`, where: W.__uiDescribe(el), selector: W.__uiSelector(el), human: W.__uiHuman(el) });
+      }
+      break;
+    }
+  }
+  return out;
+}, minCut);
+
+/* 2.25 tap targets on a phone. Before, only the open mobile menu's items were measured (soft, 44px). Testers on
+   HOLDLINE / VETTED / SHORTLIST (2026-12) tapped 16px checkboxes, a 20px password eye and 22px footer links. At phone
+   widths (≤ 430px) every control a finger aims at — buttons, links that are not words inside a sentence, checkboxes,
+   radios, switches, tabs — needs a hit area of `min` (40) px both ways. The hit area is the box, a ::before / ::after
+   that extends it (after:-inset-2), and for a checkbox / radio / switch its <label>. Hard under `hardBelow` (32),
+   soft from there to `min`. Look-alikes are reported once with a count. */
+export const tapTargets = (page, { min = 40, hardBelow = 32 } = {}) => page.evaluate(({ min, hardBelow }) => {
+  const W = window;
+  const hard = [], soft = [];
+  if (innerWidth > 430) return { hard, soft };
+  const vw = document.documentElement.clientWidth;
+  const SEL = 'a[href], button, input[type=checkbox], input[type=radio], [role=button], [role=switch], [role=checkbox], [role=radio], [role=tab], summary, input[type=submit], input[type=button]';
+  const inSentence = (a) => {
+    if (a.tagName !== "A" || getComputedStyle(a).display !== "inline") return false;
+    let blk = a.parentElement;
+    while (blk && getComputedStyle(blk).display === "inline") blk = blk.parentElement;
+    if (!blk) return false;
+    let own = 0;
+    const w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) if (!n.parentElement.closest("a, button")) own += n.nodeValue.replace(/[\s·|•,–—-]+/g, "").length;
+    return own >= 12; // words around it: a link in running text (WCAG 2.5.8 inline exception)
+  };
+  const pseudoRect = (el, r) => {
+    let box = { l: r.left, t: r.top, r: r.right, b: r.bottom };
+    const cs = getComputedStyle(el);
+    for (const p of ["::before", "::after"]) {
+      const s = getComputedStyle(el, p);
+      if (!s.content || s.content === "none" || s.content === "normal" || s.position !== "absolute" || s.display === "none" || s.pointerEvents === "none") continue;
+      if (!/relative|absolute|fixed|sticky/.test(cs.position)) continue;
+      const w = parseFloat(s.width), h = parseFloat(s.height), L = parseFloat(s.left), T = parseFloat(s.top);
+      if (![w, h, L, T].every(Number.isFinite)) continue;
+      const ox = r.left + (parseFloat(cs.borderLeftWidth) || 0), oy = r.top + (parseFloat(cs.borderTopWidth) || 0);
+      const pw = w + (parseFloat(s.paddingLeft) || 0) + (parseFloat(s.paddingRight) || 0), ph = h + (parseFloat(s.paddingTop) || 0) + (parseFloat(s.paddingBottom) || 0);
+      box = { l: Math.min(box.l, ox + L), t: Math.min(box.t, oy + T), r: Math.max(box.r, ox + L + pw), b: Math.max(box.b, oy + T + ph) };
+    }
+    return box;
+  };
+  const groups = new Map();
+  for (const el of Array.from(document.querySelectorAll(SEL)).slice(0, 1500)) {
+    if (el.parentElement && el.parentElement.closest(SEL)) continue; // the outer control is the target
+    if (el.closest('[aria-hidden="true"], [inert], [disabled], [aria-disabled="true"], [data-bs-menu-panel]') || el.matches(":disabled")) continue;
+    const isBox = el.matches("input[type=checkbox], input[type=radio], [role=switch], [role=checkbox], [role=radio]");
+    let r = el.getBoundingClientRect();
+    if (!W.__uiVisible(el)) {
+      // a visually hidden native box drawn by its label: the label is the target
+      if (!isBox) continue;
+    }
+    if (inSentence(el)) continue;
+    let box = r.width >= 1 ? pseudoRect(el, r) : null;
+    if (isBox) {
+      const labels = [el.closest("label"), ...(el.id ? Array.from(document.querySelectorAll(`label[for="${CSS.escape(el.id)}"]`)) : []), ...(el.labels ? Array.from(el.labels) : [])].filter((l) => l && W.__uiVisible(l));
+      for (const l of labels) { const q = l.getBoundingClientRect(); box = box ? { l: Math.min(box.l, q.left), t: Math.min(box.t, q.top), r: Math.max(box.r, q.right), b: Math.max(box.b, q.bottom) } : { l: q.left, t: q.top, r: q.right, b: q.bottom }; }
+      if (!box) continue;
+      r = { left: box.l, right: box.r, top: box.t, bottom: box.b, width: box.r - box.l, height: box.b - box.t };
+    }
+    if (!box || r.right <= 0 || r.left >= vw) continue; // off the screen sideways: a carousel slide
+    const w = Math.round(box.r - box.l), h = Math.round(box.b - box.t);
+    if (w >= min - 0.5 && h >= min - 0.5) continue;
+    const name = ((el.getAttribute("aria-label") || el.textContent || el.getAttribute("title") || "").trim().replace(/\s+/g, " ").slice(0, 40)) || (el.tagName === "INPUT" ? el.type : el.getAttribute("role") || el.tagName.toLowerCase());
+    const isHard = Math.min(w, h) < hardBelow;
+    const sig = [el.tagName, typeof el.className === "string" ? el.className : "", h, isHard].join("|");
+    const g = groups.get(sig);
+    if (g) { g.count++; continue; }
+    groups.set(sig, { count: 1, hard: isHard, f: { what: `"${name}" is a ${w}×${h}px tap target — under ${min}×${min}px on a phone; grow its padding or add a hit area (::after with a negative inset) [2.25, WCAG 2.5.8]`, where: W.__uiDescribe(el), selector: W.__uiSelector(el), human: W.__uiHuman(el) } });
+  }
+  for (const { count, hard: h, f } of groups.values()) (h ? hard : soft).push(count > 1 ? { ...f, where: `${f.where} (and ${count - 1} more like it)` } : f);
+  return { hard, soft };
+}, { min, hardBelow });
+
+/* 1.23 one CTA stretched across its column while its siblings are not. A pricing row where one card's "Choose" button
+   ran the card's full width and the others hugged their label, a "Start" button pulled full width by a flex column's
+   align-items: stretch beside a content-width "Learn more" (tester cards, 2026-12). Desktop widths only (≥ 1024): a
+   full-width CTA on a phone is the pattern. Buttons are matched by slot — the same depth under sibling cards, or
+   siblings in one column — and a slot where some fill ≥ 85 % of their column and run ≥ 120px past their label while
+   others hug it (≤ 60px of padding) is reported. A submit in a form 480px wide or less is full width by design. */
+export const stretchedButton = (page) => page.evaluate(() => {
+  const W = window;
+  const out = [];
+  if (innerWidth < 1024) return out;
+  const rng = document.createRange();
+  const btns = Array.from(document.querySelectorAll('a[href], button, [role=button], input[type=submit]'))
+    .filter((b) => W.__uiVisible(b) && !W.__uiOverlay(b) && W.__uiButtonLike(b) && !b.closest('[aria-hidden="true"], header, nav, [role=dialog], [role=tablist], [role=group], form[role=search]'))
+    .slice(0, 300);
+  const info = new Map();
+  for (const b of btns) {
+    const r = b.getBoundingClientRect();
+    rng.selectNodeContents(b);
+    const lr = rng.getBoundingClientRect();
+    const label = b.tagName === "INPUT" ? 0 : lr.width;
+    if (!label) continue;
+    const p = b.parentElement, ps = getComputedStyle(p);
+    const col = p.getBoundingClientRect().width - (parseFloat(ps.paddingLeft) || 0) - (parseFloat(ps.paddingRight) || 0);
+    const form = b.closest("form");
+    if (form && form.getBoundingClientRect().width <= 480) continue;
+    const extra = r.width - label;
+    info.set(b, { stretched: r.width >= 0.85 * col && extra >= 120, hug: extra <= 60, w: r.width, label });
+  }
+  const done = new Set();
+  const list = [...info.keys()];
+  for (let k = 1; k <= 6; k++) {
+    const slots = new Map();
+    for (const b of list) {
+      if (done.has(b)) continue;
+      let card = b;
+      for (let i = 1; i < k && card; i++) card = card.parentElement;
+      const row = card && card.parentElement;
+      if (!row || row === document.body) continue;
+      const key = row;
+      if (!slots.has(key)) slots.set(key, []);
+      slots.get(key).push({ b, card });
+    }
+    for (const [row, items] of slots) {
+      const cards = new Set(items.map((x) => x.card));
+      if (items.length < 2 || cards.size < 2) continue;
+      const st = items.filter((x) => info.get(x.b).stretched), hug = items.filter((x) => info.get(x.b).hug);
+      for (const x of items) done.add(x.b);
+      if (!st.length || !hug.length) continue;
+      for (const x of st) {
+        const i = info.get(x.b);
+        out.push({ what: `"${(x.b.innerText || x.b.value || "").trim().slice(0, 40)}" is stretched to ${Math.round(i.w)}px across its column (label ${Math.round(i.label)}px) while ${hug.length} sibling button(s) in the same slot hug their label — size them one way [1.23]`, where: W.__uiDescribe(x.b), selector: W.__uiSelector(x.b), human: W.__uiHuman(x.b) });
+      }
+    }
+  }
+  return out;
+});
+
+/* 2.26 a floating banner sits in the middle. A cookie bar with left 16px and right 40px, a toast bar off the centre by
+   a stray margin (tester cards, 2026-12). A fixed layer at least half the screen wide (or with both sides within 64px
+   of the edges) that touches neither side must keep its left and right insets within 4px of each other. Docked layers
+   (an edge at 0: a header, a bottom bar, a side sheet) and corner toasts are left alone. */
+export const floatingOffCentre = (page, { tolerance = 4 } = {}) => page.evaluate((tolerance) => {
+  const W = window;
+  const out = [];
+  const vw = document.documentElement.clientWidth;
+  const clear = (c) => !c || c === "transparent" || /^rgba\(.*,\s*0\)$/.test(c);
+  const paints = (e) => { const s = getComputedStyle(e); return !clear(s.backgroundColor) || s.backgroundImage !== "none" || s.boxShadow !== "none" || (parseFloat(s.borderTopWidth) > 0 && !clear(s.borderTopColor)); };
+  const layers = [];
+  for (const el of Array.from(document.querySelectorAll("body *")).slice(0, 5000)) {
+    if (getComputedStyle(el).position !== "fixed" || !W.__uiPainted(el)) continue;
+    let nested = false;
+    for (let p = el.parentElement; p && p !== document.body && !nested; p = p.parentElement) nested = getComputedStyle(p).position === "fixed";
+    if (nested || el.closest('[aria-hidden="true"]')) continue;
+    // a clear full-width holder (inset-x-0 p-4) around the painted banner: judge the banner
+    if (!paints(el)) {
+      const inner = Array.from(el.querySelectorAll(":scope > *, :scope > * > *")).find((c) => paints(c) && W.__uiPainted(c) && c.getBoundingClientRect().width >= 120);
+      if (inner) layers.push(inner);
+      continue;
+    }
+    layers.push(el);
+  }
+  for (const el of layers) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 120 || r.height < 24 || r.bottom <= 0 || r.top >= innerHeight) continue;
+    const left = r.left, right = vw - r.right;
+    if (left <= 1 || right <= 1) continue; // docked to a side
+    if (!(r.width >= vw * 0.5 || (left <= 64 && right <= 64))) continue; // a corner toast / chat bubble
+    // the box can be transparent with a centred child that is the real banner: judge what is painted
+    const diff = Math.abs(left - right);
+    if (diff > tolerance)
+      out.push({ what: `a floating bar is off centre: ${Math.round(left)}px from the left edge, ${Math.round(right)}px from the right — give it equal insets (inset-x-4, or mx-auto with a max width) [2.26]`, where: W.__uiDescribe(el), selector: W.__uiSelector(el), human: W.__uiHuman(el) });
+  }
+  return out;
+}, tolerance);

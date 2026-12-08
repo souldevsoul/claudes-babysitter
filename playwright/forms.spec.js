@@ -1,5 +1,5 @@
 // FORMS: inputs, validation, the auth lifecycle, feedback after a submit, state freshness (docs/checks-forms.md).
-// Ids FM1…FM16; babysitter.config.json → forms.skip turns one off (reason in forms.skipReasons).
+// Ids FM1…FM19; babysitter.config.json → forms.skip turns one off (reason in forms.skipReasons).
 // SAFETY: every submit runs inside checks/forms.js sandbox() — non-GET requests are answered in the browser and
 // never reach the server; payment and destructive forms are typed into, never submitted. Service workers are
 // blocked so they cannot carry a request past the sandbox.
@@ -15,7 +15,7 @@ import { loadConfig, loadRoutes, STORAGE, ROOT, storageFor, authTag } from "./pr
 import { scope, config, setup, decision, noteDecision } from "./skip.js";
 const cfg = loadConfig();
 const acc = a.acceptanceConfig(cfg);
-const F = { skip: [], skipReasons: {}, zeroBalanceStorage: null, zeroBalanceRole: null, protectedRoute: null, forgot: null, ...(cfg.forms || {}) };
+const F = { skip: [], skipReasons: {}, zeroBalanceStorage: null, zeroBalanceRole: null, protectedRoute: null, forgot: null, signupConfirmPassword: true, ...(cfg.forms || {}) };
 const ROUTES = loadRoutes(cfg);
 const PUBLIC = ROUTES.filter((r) => !r.auth);
 const AUTH = ROUTES.filter((r) => r.auth);
@@ -112,6 +112,11 @@ for (const route of ROUTES) {
                 report(await fm.creditsUpFront(page), "FM6");
                 await ctx.close();
             });
+            test("FM19 a read-only field looks read-only, not like the editable ones beside it [read-only]", async ({ page }) => {
+                test.skip(!on("FM19"), why("FM19"));
+                await open(page, r);
+                report(await fm.readOnlyLook(page), "FM19");
+            });
             test("FM10 the account email is read-only unless it is changed through verification [email-change ×30]", async ({ page }) => {
                 test.skip(!on("FM10"), why("FM10"));
                 await open(page, r);
@@ -131,6 +136,27 @@ test.describe("forms site-wide", () => {
         const page = await ctx.newPage();
         await c.install(page);
         report(await fm.forgotPassword(page, SIGN_IN), "FM7");
+        await ctx.close();
+    });
+    test("FM17 sign-up asks for the password twice and refuses two different ones in the form [signup-confirm]", async ({ browser }) => {
+        test.skip(!on("FM17"), why("FM17"));
+        test.skip(F.signupConfirmPassword === false, config("FM17", "forms.signupConfirmPassword: false — one password field by decision"));
+        test.skip(!!acc.auth.passwordless, config("FM17", "acceptance.auth.passwordless"));
+        test.skip(!SIGN_UP, decision("FM17", "no sign-up page found (acceptance.auth.signUp sets it)"));
+        const ctx = await ctxFor(browser);
+        const page = await ctx.newPage();
+        await open(page, SIGN_UP);
+        report((await fm.signupConfirmPassword(page)).map((o) => ({ ...o, where: `${SIGN_UP}: ${o.where}` })), "FM17");
+        await ctx.close();
+    });
+    test("FM18 the e-mail typed on sign-in is carried to 'Forgot password?' [forgot-pw]", async ({ browser }) => {
+        test.skip(!on("FM18"), why("FM18"));
+        test.skip(!!acc.auth.passwordless, config("FM18", "acceptance.auth.passwordless"));
+        test.skip(!SIGN_IN, decision("FM18", "no sign-in page found (acceptance.auth.signIn / config.login.url sets it)"));
+        const ctx = await ctxFor(browser);
+        const page = await ctx.newPage();
+        await c.install(page);
+        report(await fm.forgotPrefill(page, SIGN_IN), "FM18");
         await ctx.close();
     });
     test("FM8 sign-in / sign-up / reset: logo links home, 'Back to home', no full nav or footer [auth-minimal-layout ×31]", async ({ browser }) => {
@@ -189,10 +215,12 @@ test.describe("forms site-wide", () => {
         const out = [];
         const notes = [];
         const prot = F.protectedRoute || AUTH[0]?.path || "/dashboard";
+        let guarded = false;
         {
             const ctx = await ctxFor(browser);
             const page = await ctx.newPage();
             const res = await fm.redirectFlash(page, prot);
+            guarded = res.redirected;
             if (!res.redirected)
                 notes.push(`${prot} did not redirect a signed-out visitor`);
             out.push(...res.findings);
@@ -203,6 +231,13 @@ test.describe("forms site-wide", () => {
             const page = await ctx.newPage();
             const res = await fm.redirectFlash(page, SIGN_IN);
             out.push(...res.findings);
+            // 5.9.0: a sign-in page that does not redirect a signed-in user was silence here (no redirect → no flash to
+            // judge → nothing said). It is a finding — unless the stored session itself is dead, which the protected
+            // page tells: it sends us to sign-in too, and then nothing about the sign-in page can be said.
+            if (!res.redirected && guarded)
+                out.push(...(await fm.signedInNotRedirected(page, SIGN_IN, prot)));
+            else if (!res.redirected)
+                notes.push(`${SIGN_IN} did not redirect the signed-in session, and ${prot} is not a protected page (it opened signed out), so whether the session is alive cannot be told — set forms.protectedRoute`);
             await ctx.close();
         }
         if (notes.length)

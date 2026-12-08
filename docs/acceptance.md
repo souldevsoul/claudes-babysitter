@@ -66,6 +66,9 @@ with `"stage": "live" | "test"` in `babysitter.config.json`. With no stage known
 | `accountDeletion` | `true` | BQA 10 |
 | `noTax` | `true` | BQA 11 |
 | `forbiddenPages` | `/gdpr`, `/press`, `/currency` | 6 products |
+| `legalOrder` | `["terms", "payment", "cancellation", "refund", "other", "privacy", "cookies", "cookie-settings"]` | F1 (5.9.0). Built-in groups, or a regex source matched against a link's words or href that makes a group of its own (`"specialist terms"`). A legal link no entry names falls into `other`; with no `other` entry it may sit anywhere. HOLDLINE, VETTED, WALKTHRU, SHORTLIST testers |
+| `consoleAllow` | `[]` | E1 (5.9.0): regex sources for console errors and failed same-origin requests that are expected, matched against the message or the URL ("Stripe.js is in test mode", `/api/health`). Write the reason next to it. |
+| `currencyRoutes` | `20` | M1 (5.9.0): routes per audience (public, signed in) visited in every currency. Legal / policy pages and pricing, checkout, billing, top-up, wallet and credits pages are visited on top of the cap; the rest is listed as "not tested". |
 | `auth` | detected by `init` | BQA |
 
 ## Checks
@@ -90,7 +93,7 @@ with `"stage": "live" | "test"` in `babysitter.config.json`. With no stage known
 | ID | Check | Sources |
 |---|---|---|
 | F0 | Every page has the site footer, including sign-in and the dashboard. | 5 products |
-| F1 | Legal links run Terms, then Privacy. Cookie Policy and "Manage cookies" come last. | 7 products |
+| F1 | Legal links run in `acceptance.legalOrder` — by default Terms, Payment terms, Cancellation, Refunds, other terms and policies, then Privacy, Cookies, Cookie settings. "Manage cookies" right after Cookie Policy (`footerManageCookies`). (5.9.0) Any link to a terms / policy page is legal ("Specialist terms", "Supplier agreement", "Acceptable use policy", a `/…-terms` or `/…-policy` href), and every link that comes after a link of a later group is its own finding. Before 5.9.0 the order was Terms, then Privacy directly, and "Specialist terms" was not a legal link. | 7 products; HOLDLINE, VETTED, WALKTHRU, SHORTLIST (Dec 2026) |
 | F2 | No logo in front of the © line. | 5 products |
 | F3 | The footer has a company line and a support email on the site's own domain. | 6 products |
 | F4 | No second currency switcher in the footer. | 3 products |
@@ -114,10 +117,11 @@ with `"stage": "live" | "test"` in `babysitter.config.json`. With no stage known
 
 | ID | Check | Sources |
 |---|---|---|
-| M1 | The chosen currency appears on every page, public and signed in. | 6 products |
+| M1 | The chosen currency appears on every page, public and signed in. (5.9.0) Every currency of `acceptance.currencies` (before: the first two), every route up to `currencyRoutes` per audience (before: the first six) with money and policy pages always included, and the text of tab panels that are not open — the hidden panels' DOM text, then each inactive tab activated in turn (at most 12 per page; a currency switcher drawn as tabs is left alone). | 6 products; HOLDLINE, WALKTHRU (Dec 2026) |
 | B2 | No "≈" approximations. | 5 products |
 | B3 | No VAT or tax wording. | BQA 11 |
 | B4 | Large amounts carry a thousands separator. | 1 product; BQA 5 |
+| E1 | No console error, uncaught page error or same-origin response ≥ 400 (the document, a script, style, image, font, fetch / XHR) while a page loads, public and signed in. Once per page at desktop width. A third party's failures are not counted; `/favicon.ico` is 6.11's. Expected ones go in `acceptance.consoleAllow`. Hard. (5.9.0) | HOLDLINE, VETTED, SHORTLIST (Dec 2026) |
 
 ### Sign-in and account
 
@@ -126,7 +130,7 @@ with `"stage": "live" | "test"` in `babysitter.config.json`. With no stage known
 | A1 | Every password field has a show/hide eye, and Tab skips it. | 1 product; BQA 10 |
 | A3 | Sign-up has one consent checkbox, linking both Terms and Privacy. | 2 products |
 | A6 | The sign-in and sign-up pages have a footer. A minimal one (legal links, ©, support email) is enough; the full site footer and nav there are FM8 findings (docs/checks-forms.md). | 2 products |
-| A5 | A signed-in user is never offered Sign in or Sign up, and `/login` redirects them away. | 1 product; BQA 6 |
+| A5 | A signed-in user is never offered Sign in or Sign up, and every auth page redirects them away. (5.9.0) Tried: `acceptance.auth.signIn` / `signUp`, `forms.forgot`, every crawled route that is an auth page, and `/login`, `/signin`, `/sign-in`, `/signup`, `/sign-up`, `/register`, `/forgot-password`, `/reset-password` when a signed-out request answers 200. On up to 4 signed-in and 8 public pages, any visible link anywhere on the page (not only the header) whose target is an auth page fails, as do header controls worded Sign in / Sign up. | 1 product; BQA 6; HOLDLINE, VETTED, WALKTHRU (Dec 2026) |
 | A7 | Tours and pop-ups show once and can be closed. | 3 products |
 | A4 | Sign out works with one click, and the account stays closed afterwards. Runs last, in its own session. | 2 products |
 | A9 | Account settings offer "Delete account". | BQA 10 |
@@ -171,3 +175,13 @@ with `"stage": "live" | "test"` in `babysitter.config.json`. With no stage known
 | C2 | "Allow all" must allow something | Compass faefuc |
 | ST3 | request-flow CTAs ("Open a case", "Start a brief with this profile"), a link into the request flow followed one step, `stageGates.hireLabel`, `stageGates.catalogRole` (walk the catalog as a QA role) | issues #4 #5 |
 | M1, A1/A3/A6 | a roles-only project uses its first role's storage | issue #5 |
+
+## 5.9.0 — tester misses (HOLDLINE, VETTED, WALKTHRU, SHORTLIST, 6–8 Dec 2026)
+
+Fixtures: `test/misses-590-b.test.mjs` (pure part runs without a browser: `NO_BROWSER=1`).
+
+| ID | What changed | Cards |
+|---|---|---|
+| F1 | any terms / policy link is legal; the order is `acceptance.legalOrder` (default Terms, Payment, Cancellation, Refunds, other terms and policies, Privacy, Cookies, Cookie settings); one finding per link out of order | VETTED "Specialist terms" after Privacy; the testers' order on all four products |
+| M1 | every configured currency; every route up to `currencyRoutes` (20) per audience, money and policy pages always; inactive tab panels read (hidden DOM text, then each tab activated) | HOLDLINE third currency and refund policy; WALKTHRU "Teams" tab in "$" |
+| E1 | new: console errors, uncaught errors and same-origin responses ≥ 400 while a page loads (`consoleAllow`) | HOLDLINE, VETTED, SHORTLIST DevTools cards |

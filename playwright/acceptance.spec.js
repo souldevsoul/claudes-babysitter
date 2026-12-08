@@ -13,6 +13,7 @@ import { resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { scope, config, setup, decision } from "./skip.js";
 import { siteMoneyModel, m2Decision } from "../lib/money-model.js";
+import { authPathsToCheck, authLinks, isAuthPath, stayed } from "../lib/auth-pages.js";
 const cfg = loadConfig();
 const acc = a.acceptanceConfig(cfg);
 const ROUTES = loadRoutes(cfg);
@@ -83,6 +84,16 @@ for (const route of ROUTES) {
             test.skip(!on("B2"), why("B2"));
             await open(page, r);
             hard(await a.moneyText(page, { noTax: acc.noTax, thousandsFrom: acc.thousandsFrom }));
+        });
+        // 5.9.0: what DevTools shows while the page loads — once per page, at desktop width (the errors do not depend
+        // on the width; the phone run would only repeat them)
+        test("E1 no console errors or failed requests while the page loads [testers, Dec 2026]", async ({ page }) => {
+            test.skip(!on("E1"), why("E1"));
+            test.skip(!/desktop-1440/.test(test.info().project.name), scope("E1", "once per page, at desktop width"));
+            const w = a.watchConsole(page, { allow: acc.consoleAllow || [], origin: new URL(test.info().project.use.baseURL || "http://x").origin });
+            await open(page, r);
+            await page.waitForTimeout(500);
+            hard(w.stop());
         });
         // 5.5.0 (Compass gcrh4v): a product that sells credits shows the balance in the signed-in header
         if (route.auth)
@@ -383,29 +394,41 @@ test.describe("acceptance site-wide", () => {
     });
     test("M1 the chosen currency applies on every page [BQA 9, BQA]", async ({ browser }) => {
         test.skip(!on("M1") || acc.currencies.length < 2, acc.currencies.length < 2 ? config("M1", "acceptance.currencies lists fewer than 2 currencies") : why("M1"));
-        test.setTimeout(300_000);
-        const out = [];
-        for (const code of acc.currencies.slice(0, 2)) {
-            for (const auth of [false, ...(SIGNED_IN ? [true] : [])]) {
+        // 5.9.0 (HOLDLINE / WALKTHRU, Dec 2026): every configured currency, every route up to acceptance.currencyRoutes
+        // (money and policy pages always), signed in too, and the text of tab panels that are not open
+        const max = Number(acc.currencyRoutes ?? 20);
+        const plans = [false, ...(SIGNED_IN ? [true] : [])].map((auth) => ({ auth, ...a.currencyRoutePlan(auth ? AUTH : PUBLIC, { max, acc }) }));
+        test.setTimeout(60_000 + acc.currencies.length * plans.reduce((s, p) => s + p.routes.length, 0) * 12_000);
+        const out = [], notTested = [];
+        for (const p of plans)
+            if (p.left)
+                notTested.push(`${p.left} ${p.auth ? "signed-in" : "public"} route(s) over acceptance.currencyRoutes (${max}) not visited`);
+        for (const code of acc.currencies) {
+            for (const { auth, routes } of plans) {
+                if (!routes.length)
+                    continue;
                 const ctx = await ctxFor(browser, auth);
                 const page = await ctx.newPage();
-                await open(page, (auth ? AUTH : PUBLIC)[0]?.path || "/");
+                await open(page, routes[0].path);
                 if (!(await a.chooseCurrency(page, code))) {
-                    out.push({ what: `could not pick ${code} in the currency switcher [M1]`, where: "header" });
+                    out.push({ what: `could not pick ${code} in the currency switcher [M1]`, where: `header (${auth ? "signed in" : "public"})` });
                     await ctx.close();
                     continue;
                 }
-                for (const r of (auth ? AUTH : PUBLIC).slice(0, 6)) {
-                    await page.goto(r.path, { waitUntil: "networkidle" }).catch(() => page.goto(r.path));
+                for (const r of routes) {
+                    await page.goto(r.path, { waitUntil: "networkidle" }).catch(() => page.goto(r.path).catch(() => { }));
                     await page.waitForTimeout(800);
-                    for (const m of await a.currencyMentions(page))
-                        if (m.code !== code && acc.currencies.includes(m.code))
-                            out.push({ what: `${code} chosen, page shows "${m.text}" [M1, BQA 9]`, where: `${r.path} ${m.where}` });
+                    const seen = [...(await a.currencyMentions(page).catch(() => [])), ...(await a.tabCurrencyMentions(page).catch(() => []))];
+                    for (const m of a.foreignCurrency(seen, code, acc.currencies))
+                        out.push({ what: `${code} chosen, page shows "${m.text}" [M1, BQA 9]`, where: `${r.path} ${m.where}` });
                 }
                 await ctx.close();
             }
         }
-        hard(out.slice(0, 25));
+        if (notTested.length)
+            test.info().annotations.push({ type: "not tested", description: notTested.join("\n") });
+        // every finding is reported; one line per place
+        hard(out);
     });
     // A6 asks only that a footer EXISTS on sign-in / sign-up. Its size is FM8 (forms.spec.ts): a minimal footer — legal
     // links, ©, support email — is the target there, and the full site footer / nav is a finding. The two agree.
@@ -448,19 +471,43 @@ test.describe("acceptance site-wide", () => {
     test.describe("signed in", () => {
         test.skip(!SIGNED_IN, setup("A5/A7/2FA/A9", "no signed-in storage — run `babysitter prepare` with LOGIN_EMAIL / LOGIN_PASSWORD"));
         test.use({ storageState: SIGNED_STORE });
-        test("A5 sign-in / sign-up are not offered to a signed-in user [BQA 6/10, BQA]", async ({ page }) => {
+        test("A5 sign-in / sign-up are not offered to a signed-in user [BQA 6/10, BQA]", async ({ page, browser }) => {
             test.skip(!on("A5"), why("A5"));
+            test.setTimeout(180_000);
             const out = [];
-            for (const p of [acc.auth.signIn, acc.auth.signUp].filter(Boolean)) {
+            // 5.9.0 (HOLDLINE / VETTED / WALKTHRU, Dec 2026): every auth page, not only acceptance.auth.signIn / signUp —
+            // /login, /register, /forgot-password, /reset-password opened for a signed-in user while /signin redirected.
+            // Paths nobody listed are tried only when they exist: a signed-out request answers 200.
+            const candidates = authPathsToCheck({ signIn: acc.auth.signIn, signUp: acc.auth.signUp, forgot: cfg.forms?.forgot, routes: ROUTES });
+            const probe = await ctxFor(browser, false);
+            const paths = [];
+            for (const cand of candidates) {
+                if (cand.listed) {
+                    paths.push(cand.path);
+                    continue;
+                }
+                const res = await probe.request.get(cand.path, { maxRedirects: 0, failOnStatusCode: false }).catch(() => null);
+                if (res && res.status() === 200)
+                    paths.push(cand.path);
+            }
+            await probe.close();
+            for (const p of paths) {
                 await page.goto(p, { waitUntil: "networkidle" }).catch(() => { });
-                if (new URL(page.url()).pathname === p)
+                await page.waitForTimeout(800); // a client-side redirect (useSession → router.replace) lands after networkidle
+                if (stayed(p, page.url()))
                     out.push({ what: `${p} still opens for a signed-in user — redirect to the dashboard [A5, BQA]`, where: p });
             }
-            for (const r of [...AUTH, ...PUBLIC].slice(0, 6)) {
+            // every link on the page (body too, not only the header) whose target is an auth page, and header controls
+            // worded Sign in / Sign up (a modal opener has no href): "Start free" in the hero went to /signup (5.9.0)
+            const pages = [...AUTH.slice(0, 4), ...PUBLIC.filter((r) => !isAuthPath(r.path) && !/[:[]/.test(r.path)).slice(0, 8)];
+            for (const r of pages) {
                 await open(page, r.path);
-                const cta = await page.locator("header a, header button").filter({ hasText: a.SIGN_IN_CTA_RE }).filter({ visible: true }).count();
-                if (cta)
-                    out.push({ what: "header offers Sign in / Sign up to a signed-in user [A5]", where: r.path });
+                if (isAuthPath(new URL(page.url()).pathname))
+                    continue; // the page itself redirected to sign-in: that is the session, not a CTA
+                const links = await page.$$eval("a[href], header button, header [role=button]", (els) => els.filter((e) => window.__uiVisible(e)).map((e) => ({ href: e.getAttribute("href") ? e.href : "", text: (e.innerText || e.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 60), header: !!e.closest("header, [role=banner]"), where: window.__uiDescribe(e) }))).catch(() => []);
+                const found = authLinks(links, new URL(page.url()).origin, a.SIGN_IN_CTA_RE);
+                if (found.length)
+                    out.push({ what: `offers ${found.slice(0, 4).map((l) => `"${l.text || "(no text)"}"${l.path ? ` → ${l.path}` : ""}${l.header ? " (header)" : ""}`).join(", ")}${found.length > 4 ? ` and ${found.length - 4} more` : ""} to a signed-in user — hide them or point them at the app [A5]`, where: r.path });
             }
             hard(out);
         });

@@ -76,6 +76,20 @@ Or install it as a dev dependency: `npm i -D github:souldevsoul/claudes-babysitt
 | `docs/` | The guidelines the rules enforce |
 | `test/`, `fixtures/` | `npm test`: RuleTester, Stylelint fixtures, end-to-end cases |
 
+## What changed in 5.9.0 (what the testers caught and the tool did not)
+
+The 70 HOLDLINE, VETTED, WALKTHRU and SHORTLIST tester cards (6–8 Dec 2026), mapped against 5.8.1: every in-scope miss is
+now a check with a fixture that fails on 5.8.1. Widened: 6.4 contrast on painted `aria-hidden` text, 1.12 dingbat
+"emoji" (❚ ✓ ➜ ★), M1 every currency / route / tab panel, B4 "1 credit is £0.08" and credits × rate = price, money
+style with and without decimals, A5 every auth page and every auth link on the page (FM9 no longer silent), 3.7 / CT21
+CTA and auth labels header vs footer, CT6 date props, 2.7 empty space on short pages, 2.23 group headings, 2.6 card
+slots, 2.4 figure columns, 2.14 big pictures cut by a card, F1 any terms link is legal and `acceptance.legalOrder`
+(**new default order**: Terms, Payment, Cancellation, Refund, other, Privacy, Cookies, Cookie settings). New: E1 console
+errors and failed requests, 2.25 tap targets at phone widths, FM17 confirm password, FM18 forgot-password e-mail
+prefill, FM19 read-only fields look read-only, 1.23 one stretched CTA, 2.26 off-centre floating bar, B6 bundle = sum of
+its parts. `install-hooks` finds a vendored `tools/claudes-babysitter` at run time (it pointed at `node_modules` only
+and let every commit through), and `init --vendor` adds the `prepare` script. Details: [`CHANGELOG.md`](CHANGELOG.md).
+
 ## What changed in 5.8.0 (every role has its own door)
 
 New rule **FM16** (export-rules/01-ui-components.md 8.17, docs/checks-forms.md): when a product has a supply side —

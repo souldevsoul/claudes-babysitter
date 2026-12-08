@@ -707,6 +707,126 @@ export async function evenRhythm(page) {
   });
 }
 
+/**
+ * 2.23 across sections (5.9.0, WALKTHRU /faq 2026-12): evenRhythm compares the children of one parent, so FAQ groups —
+ * each a block of its own (a heading and its questions), the blocks of different shapes or wrapped one level deeper —
+ * were never compared, and "Billing" sat 72px under the last question of "Account" while every other group sat 40px
+ * under the one before. Headings of one look (tag, face, size) that open consecutive stacked groups of one parent are
+ * a series: the space from the previous group's last content to the group's first content is the same for each.
+ * Measured on glyphs and media, not boxes, so a group's own padding or border does not hide the gap.
+ */
+export async function groupHeadingRhythm(page) {
+  await ensure(page);
+  return page.evaluate(() => {
+    const R = window.__bsR, out = [];
+    const look = (h) => { const s = R.cs(h); return `${h.tagName}|${s.fontFamily.split(",")[0]}|${s.fontSize}|${s.fontWeight}`; };
+    const hs = Array.from(document.querySelectorAll("main h2, main h3, main h4, body h2, body h3, body h4")).filter((h, i, a) => a.indexOf(h) === i && R.vis(h) && !h.closest("header, footer, nav, [role=dialog], dialog, aside") && !R.fixedLayer(h));
+    const byLook = new Map(); for (const h of hs) { const k = look(h); if (!byLook.has(k)) byLook.set(k, []); byLook.get(k).push(h); }
+    const lca = (a, b) => { for (let p = a.parentElement; p; p = p.parentElement) if (p.contains(b)) return p; return document.body; };
+    const childOf = (p, e) => { let x = e; while (x && x.parentElement !== p) x = x.parentElement; return x; };
+    // content extent of a group: text glyphs, media and controls (not the group's own box)
+    const extent = (g) => {
+      let t = Infinity, b = -Infinity;
+      for (const r of R.inkRects(g)) { t = Math.min(t, r.top); b = Math.max(b, r.bottom); }
+      for (const e of g.querySelectorAll("img, svg, video, canvas, input, select, textarea, button")) { if (!R.vis(e) || e.parentElement.closest("svg")) continue; const r = e.getBoundingClientRect(); t = Math.min(t, r.top); b = Math.max(b, r.bottom); }
+      return t === Infinity ? null : { t, b };
+    };
+    for (const list of byLook.values()) {
+      if (list.length < 3) continue;
+      // split into series: consecutive headings whose groups are siblings under one parent, stacked in one column
+      let series = [];
+      const flush = () => {
+        if (series.length >= 3) {
+          const p = series[0].p;
+          const groups = series.map((s) => childOf(p, s.h));
+          if (groups.every(Boolean) && new Set(groups).size === groups.length) {
+            const ex = groups.map(extent);
+            if (ex.every(Boolean)) {
+              const bs = groups.map((g) => g.getBoundingClientRect());
+              const stacked = bs.every((b, i) => i === 0 || (b.top >= bs[i - 1].bottom - 2 && Math.abs(b.left - bs[0].left) < 4));
+              if (stacked) {
+                const gaps = ex.slice(1).map((e, i) => e.t - ex[i].b);
+                const med = R.median(gaps);
+                const i = gaps.findIndex((g) => Math.abs(g - med) >= 12 && (g > 1.3 * Math.max(med, 1) || med > 1.3 * Math.max(g, 1)));
+                if (i >= 0 && gaps.every((g) => g >= 0)) {
+                  const h = series[i + 1].h;
+                  out.push(R.f(h, `the group "${(h.innerText || "").trim().slice(0, 30)}" starts ${Math.round(gaps[i])}px under the group before it, the other groups ${Math.round(med)}px (${gaps.map(Math.round).join(", ")}px) — one gap between groups of a list (FAQ categories, sections of one kind) [2.23]`));
+                }
+              }
+            }
+          }
+        }
+        series = [];
+      };
+      // a series = consecutive headings whose pairs share one lowest common ancestor
+      for (let k = 1; k < list.length; k++) {
+        const p = lca(list[k - 1], list[k]);
+        if (series.length && series[0].p === p) series.push({ h: list[k], p });
+        else { flush(); series = [{ h: list[k - 1], p }, { h: list[k], p }]; }
+      }
+      flush();
+    }
+    return out;
+  });
+}
+
+/**
+ * 2.6 / 2.22 slot lines (5.9.0, HOLDLINE / VETTED pricing, 2026-12): two side-by-side cards whose boxes start on one
+ * line passed as aligned, while inside them the plan name, the price and the first feature started on different lines
+ * — a description that wraps in one card pushes everything under it down. In a row of 2+ cards of one shape (one class
+ * signature, painted, widths within 15 %), each slot — heading, price, badge, first list item, call to action — starts
+ * on one line. One finding per row, on the first slot that is off (the slots below it are its consequence). Hard from
+ * 6 px, soft from 4 px. A card without the slot is left out of that slot's comparison.
+ */
+export async function cardSlotLevel(page) {
+  await ensure(page);
+  return page.evaluate(() => {
+    const R = window.__bsR, hard = [], soft = [];
+    if (innerWidth < 640) return { hard, soft };
+    const MONEY = /([$€£¥₽₹]\s?\d|\d\s?[$€£¥₽₹]|\d\s?(credits?|cr)\b|\b(free)\b)/i;
+    const own = (e) => Array.from(e.childNodes).some((n) => n.nodeType === 3 && n.nodeValue.trim());
+    const inFlow = (e, card) => { for (let x = e; x && x !== card; x = x.parentElement) if (/absolute|fixed/.test(R.cs(x).position)) return false; return true; };
+    const top = (e) => { const ink = R.firstInk(e); return ink ? ink.top : e.getBoundingClientRect().top; };
+    const SLOTS = [
+      ["the heading", (c) => Array.from(c.querySelectorAll("h1, h2, h3, h4, h5, h6")).find((e) => R.vis(e) && inFlow(e, c))],
+      ["the badge", (c) => Array.from(c.querySelectorAll("span, div, p")).find((e) => R.vis(e) && inFlow(e, c) && own(e) && R.bg(e) && R.words(e) <= 3 && e.getBoundingClientRect().height <= 36)],
+      ["the price", (c) => Array.from(c.querySelectorAll("*")).find((e) => R.vis(e) && inFlow(e, c) && !e.closest("li, button, a") && own(e) && MONEY.test(e.innerText || "") && (e.innerText || "").length <= 40)],
+      ["the first list item", (c) => Array.from(c.querySelectorAll("li")).find((e) => R.vis(e) && inFlow(e, c))],
+      ["the call to action", (c) => Array.from(c.querySelectorAll("a[href], button")).filter((e) => R.vis(e) && inFlow(e, c) && R.painted(e)).at(-1)],
+    ];
+    const done = new Set();
+    for (const p of [document.body, ...document.querySelectorAll("body *")]) {
+      if (p.children.length < 2 || !R.vis(p) || p.closest("header, footer, nav, table, [role=dialog], dialog")) continue;
+      for (const cards of R.runs(p, 2)) {
+        if (!cards.every((c) => R.painted(c))) continue;
+        const bs = cards.map((c) => c.getBoundingClientRect());
+        const w0 = bs[0].width;
+        if (w0 < 160 || !bs.every((b, i) => Math.abs(b.top - bs[0].top) < 4 && Math.abs(b.width - w0) <= 0.15 * w0 && (i === 0 || b.left >= bs[i - 1].right - 1))) continue;
+        if (done.has(p)) continue;
+        // in visual order of each card: the first slot (top-most in the majority) that is off is reported
+        const found = [];
+        for (const [name, pick] of SLOTS) {
+          const els = cards.map((c) => pick(c));
+          const present = els.map((e, i) => (e ? { e, i, y: top(e) - bs[i].top } : null)).filter(Boolean);
+          if (present.length < 2) continue;
+          const ys = present.map((x) => x.y);
+          const min = Math.min(...ys), max = Math.max(...ys);
+          if (max - min < 4) continue;
+          const low = present.find((x) => x.y === max), high = present.find((x) => x.y === min);
+          found.push({ name, d: max - min, low, high, order: R.median(ys) });
+        }
+        if (!found.length) continue;
+        done.add(p);
+        const f = found.sort((a, b) => a.order - b.order)[0];
+        const label = (i) => `"${((cards[i].querySelector("h1, h2, h3, h4, h5, h6") || cards[i]).innerText || "").trim().split("\n")[0].slice(0, 24)}"`;
+        const msg = `in this row of ${cards.length} cards ${f.name} starts ${Math.round(f.d)}px lower in ${label(f.low.i)} than in ${label(f.high.i)} — the cards' boxes line up but their contents do not; give the slot above it one height (min-height / line-clamp) or lay the cards out with subgrid so each slot starts on one line [2.6]`;
+        (f.d >= 6 ? hard : soft).push(R.f(f.low.e, msg));
+      }
+    }
+    return { hard, soft };
+  });
+}
+
 /** 6.5 — section headings of one look share one alignment on a page (hero, colour bands, cards and dialogs left out). Desktop. */
 export async function headingAlignment(page) {
   await ensure(page);
@@ -768,6 +888,9 @@ export async function rhythmChecks(page) {
   const tc = await twoColumnRule(page).catch(() => ({ hard: [], rules: [] }));
   add(tc.hard);
   add(await evenRhythm(page).catch(() => []));
+  add(await groupHeadingRhythm(page).catch(() => []));
+  const cs = await cardSlotLevel(page).catch(() => ({ hard: [], soft: [] }));
+  add(cs.hard); soft.push(...cs.soft);
   add(await headingAlignment(page).catch(() => []));
   return { hard, soft, shell: st.shell, rules: tc.rules };
 }

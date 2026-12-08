@@ -1,0 +1,8 @@
+<!doctype html><html><body><main><h1>Create your account</h1>
+<form id="f" novalidate><label for="e">Email</label><input id="e" type="email" name="email" autocomplete="username">
+<label for="p">Password</label><input id="p" type="password" name="password" autocomplete="new-password">
+<div><label for="c">Confirm password</label><input id="c" type="password" name="confirm" autocomplete="new-password" aria-describedby="ce"><p id="ce" style="color:#b91c1c"></p></div>
+<button type="submit">Create account</button></form>
+<script>document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target;
+if (f.password.value !== f.confirm.value) { f.confirm.setAttribute('aria-invalid', 'true'); document.getElementById('ce').textContent = 'Passwords do not match'; return; }
+await fetch('/api/register', { method: 'POST', body: '{}' }); });</script></main></body></html>

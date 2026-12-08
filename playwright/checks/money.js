@@ -113,11 +113,18 @@ export const moneyPairs = (page, { scope = null } = {}) => page.evaluate(({ MONE
   const reM = () => new RegExp(MONEY, "gu"), reC = () => new RegExp(CREDIT, "gu");
   const isStruck = (e) => !!e.closest("s, del, strike") || /line-through/.test(getComputedStyle(e).textDecorationLine);
   // pairs: an element whose text holds both, and no child that holds both (the smallest)
-  const both = (e) => { const t = textOf(e); return t.length <= 220 && reC().test(t) && reM().test(t); };
+  // 5.9.0 (HOLDLINE / VETTED, Dec 2026): "1 credit is £0.08" and "1 credit costs £0.08" are rates as much as
+  // "1 credit = £0.08" — the pattern knew only =, for and per, so the rate under a pack was never read and
+  // "590 credits · £49.37 · 1 credit is £0.08" (590 × 0.08 = £47.20) passed. "≈" / "about" mark a rounded rate.
+  const RATE = new RegExp(`(?<n>\\d+)\\s*(?:credits?|cr)\\s*(?<op>=|≈|~|for|per|is(?: about| around| roughly)?|costs?(?: about| around| roughly)?)\\s*(?<money>${MONEY_ANON})|(?<money2>${MONEY_ANON})\\s*(?<op2>=|≈)\\s*(?<n2>\\d+)\\s*(?:credits?|cr)|(?:credits? at\\s*)?(?<n3>\\d+)\\s*per\\s*(?<money3>${MONEY_ANON})`, "giu");
+  // the text without its exact rates ("= / ≈ / is / costs"); "for" and "per" lines stay as they were read before
+  const strip = (t0) => t0.replace(RATE, (m0, ...a) => { const g = a[a.length - 1]; return /^(for|per)$/i.test(g.op || "") || g.n3 ? m0 : " "; }).replace(/\s+/g, " ").trim();
+  const both = (e) => { const t = strip(textOf(e)); return t.length <= 220 && reC().test(t) && reM().test(t); };
   const hits = els.filter((e) => W.__uiVisible(e) && !e.closest("script, style, [aria-hidden=true], input, textarea, select") && both(e));
   for (const e of hits) {
     if (hits.some((o) => o !== e && e.contains(o))) continue;
-    const t = textOf(e);
+    // a pack card that also states the rate ("590 credits £49.37 1 credit is £0.08"): the rate is not part of the pair
+    const t = strip(textOf(e));
     if (/=|\bper\b|\bfor\b/.test(t) && /^\D*\d+\s*(credits?|cr)\s*(=|for)\s*\S+\s*$/i.test(t)) continue; // a rate line on its own
     // "$5 /hr" and "$1 per 10 credits" are unit prices; "$48.50 / 500 credits" separates a price from its pack
     let ms = [...t.matchAll(reM())].filter((m) => !/^\s*(=|per\b|\/(?!\s*\d))/i.test(t.slice(m.index + m[0].length, m.index + m[0].length + 6)) && !/(per|\/)\s*$/i.test(t.slice(Math.max(0, m.index - 6), m.index)));
@@ -134,8 +141,7 @@ export const moneyPairs = (page, { scope = null } = {}) => page.evaluate(({ MONE
     const moneyEls = Array.from(e.querySelectorAll("*")).filter((x) => reM().test(x.innerText || "") && !Array.from(x.children).some((y) => reM().test(y.innerText || "")));
     pairs.push({ c1: cnum(c.groups.c1), c2: cnum(c.groups.c2), m1: m1.value, m2: m2 ? m2.value : null, code: m1.code, raw: t.slice(0, 90), discount: /%|\b(off|save|saving|discount|bonus|скидк|endirim|жеңілдік)\b/i.test(t), struck: moneyEls.some(isStruck), ...at(e) });
   }
-  // stated rates
-  const RATE = new RegExp(`(?<n>\\d+)\\s*(?:credits?|cr)\\s*(?:=|for|per)\\s*(?<money>${MONEY_ANON})|(?<money2>${MONEY_ANON})\\s*=\\s*(?<n2>\\d+)\\s*(?:credits?|cr)|(?:credits? at\\s*)?(?<n3>\\d+)\\s*per\\s*(?<money3>${MONEY_ANON})`, "giu");
+  // stated rates (RATE above)
   const seenRate = new Set();
   for (const e of els) {
     if (!W.__uiVisible(e) || Array.from(e.children).some((x) => (x.innerText || "").trim() === textOf(e))) continue;
@@ -148,7 +154,9 @@ export const moneyPairs = (page, { scope = null } = {}) => page.evaluate(({ MONE
       const k = `${n}|${p.code}|${p.value}`;
       if (seenRate.has(k)) continue;
       seenRate.add(k);
-      rates.push({ n, value: p.value, code: p.code, raw: m[0], ...at(e) });
+      // the shown decimals bound how exact the rate can be; "≈ / about" says it is rounded
+      const dec = (/[.,](\d+)\s*$/.exec(mm.groups.n1 || mm.groups.n2 || "") || [, ""])[1].length;
+      rates.push({ n, value: p.value, code: p.code, raw: m[0], approx: /≈|~|about|around|roughly/i.test(g.op || g.op2 || ""), decimals: dec, ...at(e) });
     }
   }
   // bracket repeats: "from €5 to €20,000 (€5 to €20,000, or the equivalent in US dollars)" in EUR
@@ -218,7 +226,13 @@ export function rateMismatches({ pairs = [], rates = [] }) {
     for (const p of pairs) {
       if (p.code !== rate.code || p.discount || p.struck || p.c1 === rate.n) continue;
       const exp = [r2((p.c1 * rate.value) / rate.n), p.c2 != null ? r2((p.c2 * rate.value) / rate.n) : null];
-      const off = Math.abs(p.m1 - exp[0]) > 0.005 || (p.m2 != null && exp[1] != null && Math.abs(p.m2 - exp[1]) > 0.005);
+      let off = Math.abs(p.m1 - exp[0]) > 0.005 || (p.m2 != null && exp[1] != null && Math.abs(p.m2 - exp[1]) > 0.005);
+      // 5.9.0: a rate that says it is rounded ("1 credit ≈ £0.08", "costs about") holds when the pack's own rate, rounded
+      // to the decimals shown, is the rate shown (£49.37 / 590 = 0.0837 → 0.08). "is" / "=" are exact: 590 × £0.08 is £47.20.
+      if (off && rate.approx) {
+        const k = 10 ** (rate.decimals || 2), own = (m, c) => Math.round(((m * rate.n) / c) * k) / k;
+        off = own(p.m1, p.c1) !== Math.round(rate.value * k) / k || (p.m2 != null && p.c2 != null && own(p.m2, p.c2) !== Math.round(rate.value * k) / k);
+      }
       if (!off) continue;
       out.push({ what: `"${p.raw.slice(0, 60)}" does not follow the rate on screen "${rate.raw}": ${p.c1}${p.c2 ? `–${p.c2}` : ""} credits at that rate are ${rate.code} ${exp[0].toFixed(2)}${exp[1] != null ? `–${exp[1].toFixed(2)}` : ""}, not ${show(p)} — show the rate the prices are computed with (or compute the prices from the rate shown) [B4]`, where: p.where, selector: p.selector, human: p.human });
     }
@@ -310,6 +324,107 @@ export function entityPriceConflicts(records) {
     const ex = [...forms.values()];
     if (!ex.every((e) => e.n === ex[0].n) && new Set(ex.map((e) => e.per)).size < 2) continue; // a different number in the same unit is CT18's
     out.push({ what: `${ex[0].name} is priced "${ex[0].raw}" on ${ex[0].place} and "${ex[1].raw}" on ${ex[1].place} — one unit (credits or money) and one basis (per hour / per task) for one rate [B4]`, where: ex[1].where, selector: ex[1].selector, human: ex[1].human });
+  }
+  return out;
+}
+
+/* ───────────── B6 a bundle costs the sum of its parts (5.9.0) ───────────── */
+/**
+ * 5.9.0 (SHORTLIST / WALKTHRU, Dec 2026): a page that prices two things and a bundle of them — "Interview kit £20",
+ * "Reference pack £15", "Both kits £33" — with no saving stated, or a saving that does not reproduce the difference.
+ * Nothing compared the amounts with each other; each one was well formatted on its own.
+ *
+ * In-page: the priced items of the page (the largest block around one amount — a card, a row — with its name: the
+ * heading, `strong` / `dt` / `th` in it, else its words without the amount) and the bundles among them. A bundle is
+ * narrow on purpose: an item whose words say bundle / both / all N / combo / "A + B", and whose parts are found on
+ * the same page — two or more other items named in its text, or, for "both" / "all N", exactly that many priced
+ * siblings in its row. A stated saving ("save £2", "10% off") is read with it.
+ * → [{ name, raw, value, code, decimals, saving: { amount } | { pct } | null, parts: [{ name, raw, value, code }] , where … }]
+ */
+export const bundlePrices = (page, { scope = null } = {}) => page.evaluate(({ MONEY, scope }) => {
+  const W = window;
+  const root = (scope && document.querySelector(scope)) || document.body;
+  const SYM = { "$": "USD", "US$": "USD", "€": "EUR", "£": "GBP", "₸": "KZT", "₼": "AZN", "₽": "RUB", "zł": "PLN", "kr": "SEK" };
+  const parse = (m) => { const g = m.groups; const mark = (g.pre || g.post).trim(); const num = g.n1 || g.n2; const dec = /[.,](\d{1,2})$/.exec(num); const int = (dec ? num.slice(0, -dec[0].length) : num).replace(/\D/g, ""); return { code: SYM[mark] || mark.toUpperCase(), value: parseFloat(int + (dec ? "." + dec[1] : "")), raw: m[0].trim(), decimals: dec ? dec[1].length : 0 }; };
+  const textOf = (e) => (e.innerText || "").replace(/\s+/g, " ").trim();
+  const SAVE = /\bsave\s*(?<pct2>\d{1,2})\s*%|(?<pct>\d{1,2})\s*%\s*(?:off|saving|discount|cheaper)|\b(?:save|saving|you save|discount of)\s*(?<amt>[^\s\d]{0,3}\s?\d[\d.,]*\s?[^\s\d]{0,3})/i;
+  const isStruck = (e) => !!e.closest("s, del, strike") || /line-through/.test(getComputedStyle(e).textDecorationLine);
+  // the amounts of a block that are prices: not struck, not a unit price ("/mo", "per seat"), not the saving itself
+  const prices = (e) => {
+    const t = textOf(e), sv = SAVE.exec(t), out = [];
+    for (const m of t.matchAll(new RegExp(MONEY, "gu"))) {
+      if (sv && sv.groups.amt && m.index >= sv.index && m.index < sv.index + sv[0].length) continue;
+      if (/^\s*(\/|per\b|each\b|a month|monthly)/i.test(t.slice(m.index + m[0].length, m.index + m[0].length + 10))) continue;
+      out.push({ m, p: parse(m) });
+    }
+    // a struck old price beside the new one is not a second price
+    const struck = Array.from(e.querySelectorAll("s, del, strike, *")).filter((x) => isStruck(x) && x.children.length === 0).map(textOf);
+    return out.filter((x) => !struck.some((s) => s && s.includes(x.p.raw)));
+  };
+  const leaves = Array.from(root.querySelectorAll("*")).filter((e) => e.children.length === 0 && W.__uiVisible(e) && !e.closest("script, style, [aria-hidden=true], select, option, s, del, strike") && new RegExp(MONEY, "u").test(textOf(e)));
+  const items = new Map();
+  for (const leaf of leaves) {
+    let box = null;
+    for (let e = leaf; e && e !== root.parentElement && e !== document.documentElement; e = e.parentElement) {
+      const t = textOf(e);
+      if (t.length > 220 || prices(e).length !== 1) break;
+      box = e;
+    }
+    if (!box || items.has(box)) continue;
+    const pr = prices(box)[0].p;
+    const head = box.querySelector("h1, h2, h3, h4, h5, h6, strong, b, dt, th, [class*=title i], [class*=name i]");
+    let name = head && !new RegExp(MONEY, "u").test(textOf(head)) ? textOf(head) : textOf(box).replace(pr.raw, " ").replace(SAVE, " ");
+    name = name.replace(/\s+/g, " ").trim().slice(0, 80);
+    if (name.length < 3) continue;
+    items.set(box, { name, text: textOf(box), ...pr, el: box });
+  }
+  const list = [...items.values()];
+  const BUNDLE = /\b(bundle|both|combo|together|all (?:two|three|four|five|[2-9]))\b|\s\+\s/i;
+  const N = { two: 2, three: 3, four: 4, five: 5 };
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const out = [];
+  for (const b of list) {
+    if (!BUNDLE.test(b.text)) continue;
+    const others = list.filter((o) => o !== b && !o.el.contains(b.el) && !b.el.contains(o.el));
+    let parts = others.filter((o) => new RegExp(`(^|[^\\p{L}\\d])${esc(o.name)}($|[^\\p{L}\\d])`, "iu").test(b.text) && o.name.toLowerCase() !== b.name.toLowerCase() && !BUNDLE.test(o.text));
+    if (parts.length < 2) {
+      const all = /\ball (two|three|four|five|[2-9])\b/i.exec(b.text), want = /\bboth\b/i.test(b.text) ? 2 : all ? N[all[1].toLowerCase()] || Number(all[1]) : 0;
+      // its siblings in one row: the items under the nearest ancestor that holds more than the bundle
+      let row = b.el.parentElement; while (row && row !== root && !others.some((o) => row.contains(o.el))) row = row.parentElement;
+      const sib = row ? others.filter((o) => row.contains(o.el)) : [];
+      parts = want && sib.length === want ? sib : [];
+    }
+    if (parts.length < 2) continue;
+    const sv = SAVE.exec(b.text);
+    let saving = null;
+    if (sv && sv.groups.amt) { const m = new RegExp(MONEY, "u").exec(sv.groups.amt); if (m) saving = { amount: parse(m).value, code: parse(m).code }; }
+    else if (sv && (sv.groups.pct || sv.groups.pct2)) saving = { pct: Number(sv.groups.pct || sv.groups.pct2) };
+    out.push({ name: b.name, raw: b.raw, value: b.value, code: b.code, decimals: b.decimals, saving, parts: parts.map((p) => ({ name: p.name, raw: p.raw, value: p.value, code: p.code })), where: W.__uiDescribe(b.el), selector: W.__uiSelector(b.el), human: W.__uiHuman(b.el) });
+  }
+  return out;
+}, { MONEY: MONEY_SRC, scope });
+
+/**
+ * B6 — pure: each bundle against its parts. No saving stated: the bundle is the sum. A saving in money: sum − saving.
+ * A saving in %: the sum less that share, to the bundle's shown decimals. `converted`: the page is in a currency the
+ * prices were converted into, where each amount was rounded on its own — one unit of the last shown decimal (plus
+ * that per part) is allowed; in the base currency the amounts are exact (half a cent).
+ */
+export function bundleMismatches(bundles = [], { converted = false } = {}) {
+  const out = [];
+  for (const b of bundles) {
+    const parts = b.parts || [];
+    if (parts.length < 2 || parts.some((p) => p.code !== b.code) || (b.saving?.code && b.saving.code !== b.code)) continue;
+    const sum = parts.reduce((s, p) => s + p.value, 0);
+    const unit = 10 ** -(b.decimals || 0);
+    const tol = converted ? unit * (parts.length + 1) / 2 + 0.005 : b.decimals ? 0.005 : 0.5;
+    let exp = sum, how = `${parts.map((p) => p.raw).join(" + ")} = ${b.code} ${r2(sum).toFixed(2)}`;
+    if (b.saving?.amount != null) { exp = sum - b.saving.amount; how += `, less the stated saving ${b.saving.amount} = ${r2(exp).toFixed(2)}`; }
+    else if (b.saving?.pct != null) { exp = sum * (1 - b.saving.pct / 100); how += `, less the stated ${b.saving.pct}% = ${r2(exp).toFixed(2)}`; }
+    const pctTol = b.saving?.pct != null ? Math.max(tol, unit / 2 + 0.005) : tol;
+    if (Math.abs(b.value - exp) <= pctTol) continue;
+    const fix = b.saving ? "state the saving the prices give" : b.value < sum ? `say what it saves ("save ${b.code} ${r2(sum - b.value).toFixed(2)}") or price it at the sum` : "a bundle never costs more than its parts";
+    out.push({ what: `"${b.name}" costs ${b.raw} but its parts ${how} — ${fix} (compute the bundle from its parts in one place, in every currency) [B6]`, where: b.where, selector: b.selector, human: b.human });
   }
   return out;
 }

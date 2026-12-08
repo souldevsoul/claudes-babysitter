@@ -106,6 +106,32 @@ export async function navParity(page, { appRoutes: app = [] } = {}) {
       if (!inFoot.some((f) => L.norm(L.label(f)) === L.norm(name)))
         hard.push(L.at(a, `the same page has two names: header "${name}", footer "${L.label(inFoot[0])}" (${d}) — use one label for one destination everywhere [3.7]`));
     }
+    /* 5.9.0: CTAs and the doors in are destinations too. The pass above leaves out button-like header links and every
+       sign-in / sign-up link (they are not site sections), so a header CTA "Start free" and a footer "Create your
+       account", both to /signup, passed — and so did "Sign in" in the header beside "Log in" in the footer (HOLDLINE,
+       VETTED, Dec 2026). Here a destination the header reaches through a CTA or an auth link is compared with the
+       footer's links to it: when no label is shared, one door has two names. Plain links on both sides → hard (the
+       nav-name rule as it stands); a CTA on either side → soft. Icon-only links, the logo, links into the signed-in
+       app (account, dashboard, cart …) and menus stay out. */
+    if (F.length) {
+      const DOOR = /(^|\/)(log-?in|sign-?in|sign-?up|signin|signup|register|join|get-?started|start|create-?account)(\/|$|\?|#)/i;
+      const text = (a) => L.clean(a.innerText || a.textContent);
+      const cand = (roots) => roots.flatMap((r) => Array.from(r.querySelectorAll("a[href]")))
+        .filter((a) => { const d = L.dest(a); return d && d.startsWith("/") && !L.isHome(a) && !inApp(d) && text(a) && W.__uiVisible(a) && !a.closest("[role=menu], [data-radix-popper-content-wrapper]") && (DOOR.test(d) || !AUTHY_RE.test(d)); });
+      const btn = (a) => W.__uiButtonLike(a);
+      const hc = cand(H).filter((a) => DOOR.test(L.dest(a)) || btn(a));
+      const fc = cand(F);
+      const by = new Map();
+      for (const a of hc) { const d = L.dest(a); if (!seen.has(d) || DOOR.test(d)) (by.get(d) || by.set(d, []).get(d)).push(a); }
+      for (const [d, hs] of by) {
+        const fs = fc.filter((a) => L.dest(a) === d);
+        if (!fs.length) continue;
+        const hn = new Set(hs.map((a) => L.norm(text(a)))), fn = fs.map((a) => L.norm(text(a)));
+        if (fn.some((n) => hn.has(n))) continue;
+        const plain = ![...hs, ...fs].some(btn);
+        (plain ? hard : soft).push(L.at(hs[0], `one ${DOOR.test(d) ? "door" : "destination"} has two names: header ${plain ? "link" : "CTA"} "${text(hs[0])}", footer "${text(fs[0])}" (${d}) — use one label for one destination in the header and the footer [3.7]`));
+      }
+    }
     const links = [...hl.map((a) => ({ a, where: "header" })), ...fl.map((a) => ({ a, where: "footer" }))]
       .map(({ a, where }) => ({ dest: L.dest(a), label: L.label(a), area: where, selector: W.__uiSelector(a) }));
     const h1 = Array.from(document.querySelectorAll("h1")).find((h) => W.__uiVisible(h));
@@ -609,6 +635,98 @@ export async function alignment(page) {
         if (near(d)) soft.push(L.at(lab, `label starts ${Math.round(d)} px off its field's left edge — a label above a field lines up with it [2.7]`));
       }
     }
+    /* 5.9.0 — numbers in a table (VETTED / SHORTLIST pricing and credit tables, 2026-12).
+       2.4: the header test below gave up on a column whose values share no edge ("ragged values: no edge to align a
+       header to") — and a column of prices whose values share no edge is exactly the defect: "49", "1,299" and "590*"
+       left-aligned or centred read as a jagged column. A figure column lines up on the digits: their right edges, or
+       their decimal points. The digits, not the ink: a footnote marker after one value ("590*") moved that number
+       left of the others in a right-aligned column, and an ink edge called the column aligned.
+       2.7 (soft): in a row made taller by a cell that wraps, the single-line figure cells sit like the row's other
+       single-line cells and like the same column in the other rows (top in one row and middle in the next, or a
+       price at the top beside a middle label, is the card). */
+    const FIG = /^[−\-+]?\s*(?:[$€£¥₽₹]|US\$|[A-Z]{3}\s)?\s*\d[\d\s.,'  ]*(?:\s*(?:%|[$€£¥₽₹]|[A-Z]{3}|k|m|bn|credits?|cr|pts|points|\/\s*\w{1,5}))?$/i;
+    const MARK = /[*†‡§¹²³⁴⁵⁶⁷⁸⁹⁰]+$/;
+    const cellText = (c) => (c.innerText || c.textContent || "").replace(/\s+/g, " ").trim();
+    const figure = (c) => { const s = cellText(c).replace(MARK, "").trim(); return s && /\d/.test(s) && FIG.test(s); };
+    const empty = (c) => /^([—–\-]|n\/a|)$/i.test(cellText(c));
+    // the glyph rects of the cell's digits: the last digit's right edge, and the decimal separator's left edge
+    const digits = (c) => {
+      const tw = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+      const rng = document.createRange();
+      let lastR = null, dec = null;
+      for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+        if (!n.parentElement || !W.__uiVisible(n.parentElement)) continue;
+        const v = n.nodeValue;
+        for (let i = 0; i < v.length; i++) {
+          if (/\d/.test(v[i])) { rng.setStart(n, i); rng.setEnd(n, i + 1); const r = rng.getBoundingClientRect(); if (r.width) lastR = r; }
+          else if (/[.,]/.test(v[i]) && /^\d{1,2}(\D|$)/.test(v.slice(i + 1)) && !/^\d{3}/.test(v.slice(i + 1))) { rng.setStart(n, i); rng.setEnd(n, i + 1); const r = rng.getBoundingClientRect(); if (r.width) dec = r.left; }
+        }
+      }
+      return lastR ? { r: lastR.right, top: lastR.top, dec } : null;
+    };
+    // the cell's text glyphs only (a zebra-striped cell paints its whole box, which ink() would count)
+    const textInk = (c) => {
+      let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity;
+      const rng = document.createRange(), tw = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+      for (let n = tw.nextNode(); n; n = tw.nextNode()) { if (!n.nodeValue.trim() || !n.parentElement || !W.__uiVisible(n.parentElement)) continue; rng.selectNodeContents(n); for (const x of rng.getClientRects()) if (x.width > 0.5) { l = Math.min(l, x.left); r = Math.max(r, x.right); t = Math.min(t, x.top); b = Math.max(b, x.bottom); } }
+      return l === Infinity ? null : { l, r, t, b };
+    };
+    const numericColumns = (t, head, body, box) => {
+      head.forEach((h, j) => {
+        const cells = body.map((r) => r[j]).filter((c) => W.__uiVisible(c) && !empty(c));
+        if (cells.length < 2 || !cells.every(figure)) return;
+        const ds = cells.map((c) => ({ c, d: digits(c), k: textInk(c), b: box(c) })).filter((x) => x.d && x.k);
+        if (ds.length < 2) return;
+        const spread = (v) => Math.max(...v) - Math.min(...v);
+        const right = spread(ds.map((x) => x.d.r));
+        const decs = ds.map((x) => x.d.dec);
+        const decAligned = decs.every((v) => v !== null) && spread(decs) <= 2;
+        const name = L.clean(h.textContent).slice(0, 30) || `column ${j + 1}`;
+        if (right > 3 && !decAligned) {
+          const inkRight = spread(ds.map((x) => x.k.r));
+          const marked = ds.filter((x) => MARK.test(cellText(x.c)));
+          const far = ds.reduce((a, x) => (Math.abs(x.d.r - ds[0].d.r) > Math.abs(a.d.r - ds[0].d.r) ? x : a), ds[0]);
+          if (inkRight <= 3 && marked.length) {
+            const m = marked[0];
+            hard.push(L.at(m.c, `table column "${name}": the footnote marker after "${cellText(m.c)}" pushes its digits ${Math.round(Math.abs(Math.max(...ds.map((x) => x.d.r)) - m.d.r))} px left of the other numbers — hang the marker outside the number (position it absolutely, or keep a marker-wide space on every value) so the digits line up [2.4]`));
+          } else {
+            const how = ds.every((x) => Math.abs(x.k.l - x.b.l) <= 2) ? "left-aligned" : ds.every((x) => Math.abs((x.k.l + x.k.r) / 2 - (x.b.l + x.b.r) / 2) <= 2) ? "centred" : "not aligned";
+            hard.push(L.at(far.c, `table column "${name}": the numbers are ${how}, so their digits end ${Math.round(right)} px apart ("${ds.map((x) => cellText(x.c)).slice(0, 3).join('", "')}") — right-align figure columns (text-align: right, tabular-nums) or line them up on the decimal point [2.4]`));
+          }
+        }
+      });
+      // 2.7 soft: single-line cells in a taller row
+      const place = (c) => {
+        const k = textInk(c); if (!k) return null;
+        const lines = new Set(); const rng = document.createRange(); const tw = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+        for (let n = tw.nextNode(); n; n = tw.nextNode()) { if (!n.nodeValue.trim()) continue; rng.selectNodeContents(n); for (const r of rng.getClientRects()) if (r.width > 0.5) lines.add(Math.round(r.top / 4)); }
+        const r = c.getBoundingClientRect(), cs = getComputedStyle(c);
+        const ct = r.top + parseFloat(cs.paddingTop) + parseFloat(cs.borderTopWidth), cb = r.bottom - parseFloat(cs.paddingBottom) - parseFloat(cs.borderBottomWidth);
+        const up = k.t - ct, down = cb - k.b;
+        if (lines.size !== 1 || cb - ct - (k.b - k.t) < 10) return { single: lines.size === 1, v: null };
+        return { single: true, v: Math.abs(up - down) <= 3 ? "middle" : up < down ? "top" : "bottom", off: Math.round(Math.abs(up - down)) };
+      };
+      const colPlace = new Map();
+      for (const row of body) {
+        const ps = row.map((c) => (W.__uiVisible(c) && !empty(c) ? place(c) : null));
+        if (!ps.some((p) => p && !p.single)) continue; // not a taller row: nothing wraps in it
+        row.forEach((c, j) => {
+          const p = ps[j]; if (!p || !p.v || !figure(c)) return;
+          if (!colPlace.has(j)) colPlace.set(j, []);
+          colPlace.get(j).push({ c, v: p.v });
+          const others = row.map((o, i) => (i !== j && ps[i] && ps[i].v && !figure(o) ? ps[i].v : null)).filter(Boolean);
+          if (others.length && others.every((v) => v !== p.v)) soft.push(L.at(c, `"${cellText(c).slice(0, 20)}" sits at the ${p.v} of its row while the row's other one-line cells sit at the ${others[0]} — one vertical alignment for every cell of a row (vertical-align / align-items) [2.7]`));
+        });
+      }
+      for (const [j, list] of colPlace) {
+        const vs = new Set(list.map((x) => x.v));
+        if (vs.size > 1 && list.length >= 2) {
+          const counts = [...vs].map((v) => [v, list.filter((x) => x.v === v).length]).sort((a, b) => b[1] - a[1]);
+          const odd = list.find((x) => x.v !== counts[0][0]);
+          soft.push(L.at(odd.c, `table column "${L.clean(head[j].textContent).slice(0, 30) || `column ${j + 1}`}": in rows that wrap, this figure sits at the ${odd.v} and ${counts[0][1]} other(s) at the ${counts[0][0]} — one vertical alignment for the column [2.7]`));
+        }
+      }
+    };
     // tables: each column's header aligned like its values
     const tables = [
       ...Array.from(document.querySelectorAll("table")).map((t) => ({ t, rows: Array.from(t.rows).map((r) => Array.from(r.cells)) })),
@@ -626,6 +744,7 @@ export async function alignment(page) {
       const body = rows.slice(hi + 1).filter((r) => r.length === head.length && r.every((c) => !(c.colSpan > 1)) && r.some((c) => c.matches("td, [role=cell], [role=gridcell], [role=rowheader], th")));
       if (body.length < 2 || head.some((c) => c.colSpan > 1)) continue;
       const box = (c) => { const r = c.getBoundingClientRect(), cs = getComputedStyle(c); return { l: r.left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth), r: r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth) }; };
+      numericColumns(t, head, body, box);
       head.forEach((h, j) => {
         if (!W.__uiVisible(h)) return;
         const hk = ink(h); if (!hk || !L.clean(h.textContent)) return;
@@ -653,7 +772,8 @@ export async function alignment(page) {
 /**
  * Soft, with a crop for the eye. The page's sections (main's children, or the first level that has several) are
  * measured by their content (text, media, controls, painted boxes inside them — not the section's own fill):
- *   — the empty band between two consecutive sections' content is > `ratio` (2.5) × the page's median band and > 160 px;
+ *   — the empty band between two consecutive sections' content is > `ratio` (2.5) × the page's (lower) median band
+ *     and > 160 px;
  *   — a section taller than the viewport with an empty band inside it > 60% of the viewport (a hero that is mostly
  *     air). Sections carried by a picture (background image, image/video/canvas over half their area) are skipped.
  * Returns { soft, crops: [{ x, y, width, height }] } in page coordinates (for page.screenshot({ clip, fullPage })).
@@ -729,7 +849,10 @@ export async function emptySpace(page, ratio = 2.5) {
     const gaps = [];
     for (let i = 1; i < info.length; i++) gaps.push({ i, gap: info[i].b[0][0] - info[i - 1].b[info[i - 1].b.length - 1][1] });
     const pos = gaps.map((g) => g.gap).filter((g) => g > 0).sort((a, b) => a - b);
-    const median = pos.length ? pos[Math.floor(pos.length / 2)] : 0;
+    // 5.9.0 (HOLDLINE, 2026-12): the lower median. With the upper one, a page of three sections (two gaps: 65 and
+    // 185 px) took the large gap itself as "the usual gap" and could never fire — the one odd gap was its own
+    // baseline. The lower median is the typical gap when most gaps agree, and the smaller one when there are two.
+    const median = pos.length ? pos[Math.floor((pos.length - 1) / 2)] : 0;
     if (pos.length >= 2) for (const g of gaps) {
       if (g.gap > 160 && g.gap > ratio * median) {
         const a = info[g.i - 1], b = info[g.i];
@@ -1268,6 +1391,20 @@ export function moneyIssues(tokens, { baseNice = null, label = "", rateDecimals 
     const ex = [...styles.values()];
     hard.push({ what: `${pre}${code} is written ${styles.size} ways on one page: ${ex.map((x) => `"${x.p.raw}"`).join(", ")} — one symbol, one position, one spacing per currency (format every amount with one helper) [money]`, ...at(ex[1]) });
   }
+  /* 5.9.0: decimals are part of how a currency is written. "€15" on one card and "€15.00" on the next passed — the
+     symbol, position and spacing matched, and the decimals were not part of the style (VETTED, SHORTLIST, Dec 2026).
+     A whole amount is written either with its zero minor units or without them, once per currency. Rates and per-unit
+     prices are left out ("$0.08 per credit" next to "$15" is two kinds of amount); "€12.50" beside "€15" is a format
+     that drops zero cents and is fine. Returned as `whole` too, for the site-wide comparison (decimalStyleConflicts). */
+  const whole = {};
+  for (const x of all) {
+    if (x.t.unit || x.t.rate || (x.p.decimals && !/^0+$/.test(x.p.decimals)) || ZERO_DEC.has(x.p.code)) continue;
+    const w = whole[x.p.code] || (whole[x.p.code] = {});
+    const k = x.p.decimals ? "dec" : "bare";
+    if (!w[k]) w[k] = { raw: x.p.raw, x };
+  }
+  for (const [code, w] of Object.entries(whole)) if (w.dec && w.bare)
+    hard.push({ what: `${pre}${code} whole amounts are written two ways on one page: "${w.bare.raw}" and "${w.dec.raw}" — show zero cents everywhere or nowhere (one formatter, one minimumFractionDigits) [money]`, ...at(w.dec.x) });
   const decSeen = new Map(); for (const x of all) if (x.p.decimal && !decSeen.has(x.p.decimal)) decSeen.set(x.p.decimal, x);
   if (decSeen.size > 1) { const ex = [...decSeen.values()]; hard.push({ what: `${pre}two decimal separators on one page: ${ex.map((x) => `"${x.p.raw}"`).join(" and ")} — one locale, one separator [money]`, ...at(ex[1]) }); }
   const grpSeen = new Map(); for (const x of all) if (x.p.group && !grpSeen.has(x.p.group)) grpSeen.set(x.p.group, x);
@@ -1279,7 +1416,24 @@ export function moneyIssues(tokens, { baseNice = null, label = "", rateDecimals 
     const dirty = big.filter((x) => !nice(x.p));
     if (dirty.length / big.length > 0.5) soft.push({ what: `${pre}converted prices are not rounded (${dirty.slice(0, 4).map((x) => x.p.raw).join(", ")}${dirty.length > 4 ? ", …" : ""}) while the base currency's were — round packs to the currency's minor unit or a nice step (x.99 / x.90 / whole) [money]`, ...at(dirty[0]) });
   }
-  return { hard, soft, niceShare: big.length ? big.filter((x) => nice(x.p)).length / big.length : null };
+  const wholeOut = Object.fromEntries(Object.entries(whole).map(([c, w]) => [c, { dec: w.dec?.raw || null, bare: w.bare?.raw || null, where: (w.dec || w.bare).x.t.where }]));
+  return { hard, soft, niceShare: big.length ? big.filter((x) => nice(x.p)).length / big.length : null, whole: wholeOut };
+}
+/**
+ * 5.9.0 — site-wide: one currency's whole amounts carry zero cents on one page and none on another ("€15" on /pricing,
+ * "€15.00" on /checkout). `pages`: [{ place, whole }] with `whole` from moneyIssues / moneyFormat. Hard, one per currency.
+ */
+export function decimalStyleConflicts(pages) {
+  const by = new Map();
+  for (const pg of pages) for (const [code, w] of Object.entries(pg.whole || {})) {
+    const e = by.get(code) || by.set(code, { dec: null, bare: null }).get(code);
+    if (w.dec && !e.dec) e.dec = { raw: w.dec, place: pg.place };
+    if (w.bare && !e.bare) e.bare = { raw: w.bare, place: pg.place };
+  }
+  const out = [];
+  for (const [code, e] of by) if (e.dec && e.bare && e.dec.place !== e.bare.place)
+    out.push({ what: `${code} whole amounts are written two ways across the site: "${e.bare.raw}" on ${e.bare.place}, "${e.dec.raw}" on ${e.dec.place} — show zero cents everywhere or nowhere [money]`, where: `${e.bare.place}, ${e.dec.place}` });
+  return out;
 }
 /** In-page: every visible amount (text nodes in reading order), with its size and whether it is a per-unit price. */
 const moneyTokens = (src) => {
@@ -1345,12 +1499,18 @@ export async function moneyFormat(page, max = 8, { rateDecimals = 4, each = null
     records.push({ currency: label || "(current)", ...r });
     const pre = (list) => list.map((f) => ({ ...f, what: label ? `in ${label}: ${f.what}` : f.what }));
     hard.push(...pre(M.rateMismatches(r)), ...pre(M.bracketRepeats(r)), ...pre(await M.calculatorCheck(page, r.calculators).catch(() => [])));
+    // 5.9.0 B6: a bundle costs the sum of its parts (less a stated saving); a converted currency may round each by a unit
+    hard.push(...pre(M.bundleMismatches(await M.bundlePrices(page).catch(() => []), { converted: !!label })));
     // the site-wide comparison reads more in the same currency (a top-up dialog) before the next switch
     if (onEach) await onEach(label || sw0?.current || "", records[records.length - 1]).catch(() => {});
   };
   const base = await read();
   const b = moneyIssues(base.tokens, { label: "", rateDecimals });
   hard.push(...b.hard); soft.push(...b.soft);
+  // 5.9.0: whole-amount decimals per currency, over every state of the page (decimalStyleConflicts)
+  const whole = {};
+  const addWhole = (w) => { for (const [c, v] of Object.entries(w || {})) { const e = whole[c] || (whole[c] = { dec: null, bare: null, where: v.where }); e.dec ??= v.dec; e.bare ??= v.bare; } };
+  addWhole(b.whole);
   hard.push(...(await M.numberGrouping(page).catch(() => [])));
   const sw0 = onEach ? await page.evaluate(findSwitcher, CODES).catch(() => null) : null;
   await arithmetic("");
@@ -1366,7 +1526,7 @@ export async function moneyFormat(page, max = 8, { rateDecimals = 4, each = null
     soft.push({ what: `the header shows money ("${t.raw}") but the product sells credits — show the balance in credits (money only as a hint next to it) [money]`, where: t.where, selector: t.selector, human: t.human });
   }
   const sw = await page.evaluate(findSwitcher, CODES);
-  if (!sw) return { hard, soft, notTested, tested: ["(current)"], switcher: null, records };
+  if (!sw) return { hard, soft, notTested, tested: ["(current)"], switcher: null, records, whole };
   tested.push(`${sw.current || "(current)"}`);
   let options = sw.options;
   const openCustom = async () => {
@@ -1398,7 +1558,7 @@ export async function moneyFormat(page, max = 8, { rateDecimals = 4, each = null
       await page.evaluate(findSwitcher, CODES); // re-mark after a re-render
       const st = await read();
       const r = moneyIssues(st.tokens, { label: `in ${code}`, baseNice: b.niceShare, rateDecimals });
-      hard.push(...r.hard); soft.push(...r.soft);
+      hard.push(...r.hard); soft.push(...r.soft); addWhole(r.whole);
       // 5.5.0 (Compass b2950h / 9n16n2): an amount that kept the base currency's number while the rest was converted
       hard.push(...M.unconverted(base.tokens, st.tokens, parseMoney, `in ${code}`));
       hard.push(...(await M.numberGrouping(page).catch(() => [])).map((f) => ({ ...f, what: `in ${code}: ${f.what}` })));
@@ -1410,5 +1570,5 @@ export async function moneyFormat(page, max = 8, { rateDecimals = 4, each = null
   } finally {
     if (sw.current && tested.length > 1) { try { await page.evaluate(findSwitcher, CODES); if (sw.kind === "custom") await page.locator("[data-bs-cur]").first().isVisible() && (await choose(sw.current)); else await choose(sw.current); } catch { notTested.push(`could not switch back to ${sw.current}`); } }
   }
-  return { hard, soft, notTested, tested, switcher: sw.kind, records };
+  return { hard, soft, notTested, tested, switcher: sw.kind, records, whole };
 }

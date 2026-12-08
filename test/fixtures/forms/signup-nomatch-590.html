@@ -1,0 +1,6 @@
+<!doctype html><html><body><main><h1>Create your account</h1>
+<form id="f"><label for="e">Email</label><input id="e" type="email" name="email" autocomplete="username">
+<label for="p">Password</label><input id="p" type="password" name="password" autocomplete="new-password">
+<label for="c">Confirm password</label><input id="c" type="password" name="confirm" autocomplete="new-password">
+<button type="submit">Create account</button></form>
+<script>document.getElementById('f').addEventListener('submit', async (e) => { e.preventDefault(); await fetch('/api/register', { method: 'POST', body: JSON.stringify({ email: e.target.email.value }) }); });</script></main></body></html>
