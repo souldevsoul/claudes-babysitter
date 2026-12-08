@@ -22,7 +22,7 @@ didn't open) is listed under a "not tested" annotation. Nothing is dropped witho
 | 6.5 one heading style per level (site-wide) | `collectHeadings`, `headingVariants` | h1 in more than `layout.headingVariants` (2) **faces** per breakpoint (family, weight, tracking in em, case as rendered) | more than 2 **looks** (face + size) for h1 or h2; more than 2 h2 faces |
 | 2.5 text breaks (390 and 360) | `textBreaks` | a word broken mid-word in a heading, button, button-link, nav item, badge, label or table header (found with per-character Range rects, so a break after a real hyphen passes); a number or amount split across lines | an orphan: a multi-line h1–h4 whose last line is one short word |
 | 2.7 / 2.4 near-miss alignment | `alignment` | a table column header aligned differently from its values (HTML tables and `role=table/grid`) | stacked siblings whose visible left edges differ by 2–12 px; side-by-side columns whose first lines (same size) start 2–12 px apart; form fields or a label off by 2–12 px |
-| 2.7 excess empty space | `emptySpace` | — | a gap between sections more than 2.5× the page's median gap and over 160 px; a section taller than the screen with an empty band over 60% of it. Crops are attached. |
+| 2.7 excess empty space | `emptySpace` | — | a gap between sections more than 2.5× the page's (lower, 5.9.0) median gap and over 160 px; a section taller than the screen with an empty band over 60% of it. Crops are attached. |
 | 3.6 sticky header | `stickyHeader` | no header bar at the top after scrolling 1000 px (hide-on-scroll headers included) | the same when `layout.stickyHeader` is `false` |
 | 4.3 long lists | `longLists` | — | more than 20 same-shaped items (cards, rows, `li`) with no pager, "Load more", next link or virtualization near them. Prose bullets, marquees, carousels, logo walls and choice sets (checkbox, radio, switch or pressed-toggle chips; the items of a fieldset or `[role=group]`) are skipped. |
 | 6.11 favicon (once per run) | `favicon` | none at all; declared but not served or not an image; a framework starter icon (create-next-app, CRA, Vite, Astro, Nuxt); the same file as another product in the registry | no apple-touch-icon |
@@ -129,3 +129,36 @@ Issue #4 (5.5.0): 1.3 / 1.16 count a select trigger (`role=combobox`, `aria-hasp
 an outlined button; 2.7 skips a column whose content is a sticky contents list (its band is where the nav travels); 3.5
 takes only the longest matching prefix as the current section; 6.12 judges toggling back on what the click opened, not on
 the page's own re-render.
+
+## 5.9.0 — tester misses (HOLDLINE, VETTED, WALKTHRU, SHORTLIST, 6–8 Dec 2026)
+
+| ID | What | Function | Hard / soft |
+|---|---|---|---|
+| 2.7 | excess empty space on a page of only 2–3 sections: the baseline is now the **lower** median of the gaps between sections, so one 185 px gap among 65 px gaps fires (before, with two gaps the odd one was its own baseline). Floor (160 px) and `layout.emptySpaceRatio` (2.5) unchanged | `emptySpace` | soft |
+| 2.23 | group headings across sections: headings of one look (tag, face, size, weight) opening consecutive stacked groups of one parent (FAQ categories, each group its own block) keep one gap from the previous group's last content; one gap ≥ 12 px and 1.3× off the (lower) median fires | `groupHeadingRhythm` (rhythm.js) | hard |
+| 2.6 | card slots on one line: in a row of 2+ painted cards of one class signature (widths within 15 %, ≥ 640 px viewport), the heading, badge, price, first list item and call to action start on one line in every card that has them; one finding per row, on the first slot that is off (the ones below are its consequence). Absolutely placed parts (a badge hung on the edge) are left out | `cardSlotLevel` (rhythm.js) | hard from 6 px, soft 4–6 px |
+| 2.4 | figure columns in a table (every non-empty value a number, an amount or credits): the digits end on one line (right-aligned) or the decimal points line up; ragged figures — left-aligned or centred numbers of different lengths — fire instead of being skipped as "no edge to align a header to". A footnote marker (`*`, `†`, `¹`…) in the flow that pushes one number's digits left of the others is named as such | `alignment` (table part) | hard |
+| 2.7 | single-line figure cells in a row made taller by a wrapping cell: the figure sits like the row's other one-line cells (top vs middle), and like the same column in the other tall rows | `alignment` (table part) | soft |
+| 3.7 | one name per door and per CTA destination in the header and the footer: a destination the header reaches through a CTA (button-like link) or a sign-in / sign-up link ("Start free" → /signup) and the footer links under other words ("Create your account") — before, CTAs and auth links were left out of the comparison. No shared label between the header's and the footer's links to it fires. Icon-only links, the logo, menus and signed-in app links (account, dashboard, cart) stay out | `navParity` | hard when both sides are plain links ("Sign in" vs "Log in"), soft when a CTA is involved |
+| money | decimals are part of a currency's style: whole amounts of one currency written with zero minor units and without ("€15" beside "€15.00") on one page — and, in the B4 site-wide test, on two pages. Per-unit prices, exchange rates and zero-decimal currencies are left out; "€12.50" beside "€15" (zero cents dropped) is one format | `moneyIssues`, `moneyFormat` (`whole`), `decimalStyleConflicts` | hard |
+
+Fixtures: `test/misses-590-d2.test.mjs`; 3.7 and money: `test/misses-590-d1.test.mjs`.
+
+Part B, money arithmetic (`test/misses-590-b.test.mjs`; run by the layout.spec "money" test in every currency of the switcher):
+
+| ID | What | Function | Hard / soft |
+|---|---|---|---|
+| B4 | a rate written "1 credit **is** £0.08" or "1 credit **costs** £0.08" is read like "1 credit = £0.08" (before: only `=`, `for`, `per`); a rate inside a pack's card is no longer mistaken for a second credits count, so the pack beside it is compared: 590 credits at £0.08 is £47.20, not £49.37. A rate marked as rounded ("≈ £0.08", "costs about") holds when the pack's own rate rounds to it at the decimals shown | `moneyPairs`, `rateMismatches` | hard |
+| B6 | (new) a bundle costs the sum of its parts: a priced item whose words say bundle / both / all N / combo / "A + B", with its parts priced on the same page (two or more named in its text, or exactly that many priced siblings for "both" / "all N"). The bundle equals the sum, or the sum less a stated saving ("save £2", "10% off"). In a converted currency one unit of the last shown decimal per amount is allowed; parts in another currency are not compared | `bundlePrices`, `bundleMismatches` (money.js) | hard |
+
+
+Part A (`test/misses-590-a.test.mjs`, `babysitter.spec.js`):
+
+| ID | What | Cards |
+|---|---|---|
+| 6.4 | contrast is judged on painted text under `aria-hidden` too (a ghost step number, a mockup caption); sr-only, `[hidden]`, zero opacity, off-screen, a slide its carousel shows nothing of and the page behind an open modal are still skipped. Size and weight stay judged on exposed text only (a mockup's 9px chrome is the design). `illegibleText` | decorative "01" at 1.1:1, a caption at 2.0:1 |
+| 1.12 | emoji = Extended_Pictographic plus the Misc Symbols, Dingbats and Misc Symbols-and-Arrows blocks (❚ ✓ ✦ ➜ ★ ☰); © ® ™, the Arrows block, ‼ ⁉ ℹ and the ornamental quotes / brackets / circled digits (U+275B–U+2793) stay allowed. Browser (`emoji`) and lint (`ui/no-emoji`) use one set | "❚❚" pause icon (WALKTHRU) |
+| 2.14 | (soft) a picture / svg / video / canvas / figure / mockup over 64px cut by more than 8px by a clipping box narrower than the screen; object-fit crops, a picture covering the whole box, absolutely placed decorations (aria-hidden, `alt=""`, negative z-index, `pointer-events: none`), round masks, carousel tracks and scrollers left out; one finding per clipping box. `boxes.visualClipped` | a phone mockup cut by its card |
+| 2.25 | at phone widths (≤ 430 px) every button, link that is not inside a sentence, checkbox, radio, switch, tab and summary has a hit area of `layout.minTapTarget` (40) px both ways — its box, a `::before`/`::after` hit extension, and for a checkbox / radio / switch its label. Hard under `layout.hardTapTarget` (32), soft up to the minimum; look-alikes once with a count. `boxes.tapTargets` | 16px checkboxes, a 20px password eye, 22px footer links |
+| 1.23 | (desktop ≥ 1024) in one slot (the same depth under sibling cards, or siblings in one column) a button-styled CTA filling ≥ 85 % of its column and ≥ 120 px past its label while another hugs its label (≤ 60 px of padding). Phones and a submit in a form ≤ 480 px wide are exempt. `boxes.stretchedButton` | one plan's "Choose" full width, the others not |
+| 2.26 | a fixed layer at least half the screen wide (or within 64 px of both edges) that touches neither side keeps its left and right insets within 4 px; a clear full-width holder is judged by the painted banner inside it; docked bars and corner toasts are left alone. `boxes.floatingOffCentre` | cookie bar 16 px left / 40 px right |

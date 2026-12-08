@@ -53,9 +53,12 @@ A check is either hard, soft or "not checked". A **hard** check fails the test. 
 | FM14 | A phone field takes a real number. (5.5.0) | See "5.5.0 — from the miss loop" below. | Hard / soft. |
 | FM15 | A file field says what it takes. (5.5.0) | See "5.5.0 — from the miss loop" below. | Hard. |
 | FM16 | Every role has its own door. (5.8.0) | Links on the home page and the public pages whose words open the supply side ("Apply as a specialist", "Become an engineer", "Join as a reviewer", "Work with us", "For assistants", "Specialist portal") are followed — through one landing page if needed — to the sign-in / sign-up they reach. That page is read (heading, lead, badge, side panel, main text, "New here?" link, `<title>`) and compared with the customer's page of the same kind. See "FM16" below. | Same words (≥ 80%), no role named, the customer side panel, "New here?" to the customer sign-up: hard. Same `<title>`, a customer sign-in that opens as the role's door: soft. |
+| FM17 | Sign-up asks for the password twice. (5.9.0) | On the sign-up page the form has a second password field. Two different passwords are typed and submitted in the sandbox: nothing may be sent and the page must not move on, and "Passwords do not match" (or a native `setCustomValidity` message) must show next to the confirm field. `forms.signupConfirmPassword: false` records a product that decided on one field. | One field, sent anyway, or no message: hard. The message only away from the field (a toast): soft. |
+| FM18 | The e-mail typed on sign-in carries over to "Forgot password?". (5.9.0) | An e-mail is typed on the sign-in page and the "Forgot password?" link is clicked. The reset page's e-mail field must hold it (by query, state or storage — only the field's value is judged). No link or no e-mail field is a note; FM7 reports those. | Soft |
+| FM19 | A read-only field looks read-only. (5.9.0) | On signed-in pages, an input or textarea with `readonly` / `aria-readonly` must differ from an editable field on the same page in its fill, border (its own, or its frame's when the field draws none), cursor or text colour. Pickers that open on click (`role=combobox`, `aria-haspopup`, a pointer cursor) are left out. | Hard |
 
-`forms.spec.js` runs FM1 to FM4 and FM7c on every route. On signed-in routes it also runs FM5, FM6 and FM10. FM7a,
-FM7b, FM8, FM9, FM11, FM16 and data export run once for the whole site.
+`forms.spec.js` runs FM1 to FM4 and FM7c on every route. On signed-in routes it also runs FM5, FM6, FM10 and FM19.
+FM7a, FM7b, FM8, FM9, FM11, FM16, FM17, FM18 and data export run once for the whole site.
 
 ## Acceptance A6 and FM8
 
@@ -113,6 +116,7 @@ A handler that returns the response to its caller also passes.
     "zeroBalanceRole": "empty-wallet",
     "protectedRoute": "/dashboard",
     "forgot": "/forgot-password",
+    "signupConfirmPassword": true,
     "roleAuth": {
       "routes": [{ "role": "specialist", "signIn": "/specialists/sign-in", "signUp": "/specialists/apply" }],
       "roleWords": ["scout"],
@@ -189,3 +193,15 @@ Fixtures: `test/misses-550-states.test.mjs`, `test/issues-550-browser.test.mjs`.
 - **FM14 phone:** "+44 7700 900123" and "+1 415 555 0134" must be accepted; a digits-only hint beside a "+…" example and
   Country after Phone are soft (Compass 1r8kpw ay9r6a).
 - **FM15 file:** a file input with no `accept` and no visible formats / size hint (Compass af1p4q).
+
+## 5.9.0 — tester misses (HOLDLINE, VETTED, WALKTHRU, SHORTLIST, 6–8 Dec 2026)
+
+Fixtures: `test/fixtures/forms/*-590.html`, tests in `test/misses-590-c.test.mjs`.
+
+- **FM9 signed in, not redirected:** the sign-in page opened for a signed-in user was silence (no redirect, so no
+  flash to judge). It is now a hard finding when the same session opens the protected page (`forms.protectedRoute`);
+  when the session itself bounces to sign-in, a "not checked" note says the session is dead.
+- **FM17 confirm password** (`forms.signupConfirmPassword`, default `true`): see the table.
+- **FM18 forgot-password prefill:** see the table.
+- **FM19 read-only look:** see the table. FM10 asks for the account e-mail to be read-only; FM19 asks that it looks it.
+- **A5** (acceptance) now tries every auth page and every link to one: see docs/acceptance.md.

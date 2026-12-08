@@ -79,7 +79,7 @@ try {
     assert.match(wf, /npx --no babysitter fix-plan/);
     assert.match(wf, /run: npm ci\n/);
     assert.ok(!/\{\{(RUN|INSTALL)\}\}/.test(wf), "no placeholders left");
-    for (const h of ["post-merge", "post-rewrite"]) assert.match(readFileSync(join(d, ".git/hooks", h), "utf8"), /node_modules\/claudes-babysitter\/bin\/after-merge\.mjs/);
+    for (const h of ["post-merge", "post-rewrite"]) assert.match(readFileSync(join(d, ".git/hooks", h), "utf8"), /"\$TOP\/node_modules\/claudes-babysitter"[^\n]*"\$d\/bin\/after-merge\.mjs"/); // 5.9.0: looked up at run time
     assert.deepEqual(wiringStatus(d).missing, []);
     assert.ok(!/NOT WIRED/.test(r.stdout + r.stderr), r.stdout + r.stderr);
   });

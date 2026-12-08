@@ -1037,6 +1037,21 @@ export async function redirectFlash(page, path, { settleMs = 4000 } = {}) {
   return { redirected: true, frames, findings };
 }
 
+/**
+ * FM9 (5.9.0) — the sign-in page stayed put for a signed-in user. Before, redirectFlash returned "not redirected" and
+ * the spec said nothing (HOLDLINE / WALKTHRU: /login showed the form to a signed-in tester). It is a finding when the
+ * session is alive — the protected page `prot` opens without bouncing to an auth page; with a dead session nothing can
+ * be told, and that is said as a note.
+ */
+export async function signedInNotRedirected(page, signInPath, prot) {
+  const { isAuthPath } = await import("../../lib/auth-pages.js");
+  await page.goto(prot, { waitUntil: "load" }).catch(() => {});
+  await settle(page, 600);
+  const end = new URL(page.url()).pathname;
+  if (isAuthPath(end) || end === signInPath) return [{ id: "FM9", na: true, what: `the signed-in session did not open ${prot} (it went to ${end}) — whether ${signInPath} redirects a signed-in user cannot be told; re-run prepare`, where: signInPath }];
+  return [{ id: "FM9", what: `${signInPath} shows the sign-in page to a signed-in user (no redirect; ${prot} opens in the same session) — send a signed-in visitor to the dashboard, on the server [FM9, A5]`, where: signInPath }];
+}
+
 /* ───────────────────────── FM10 account settings ───────────────────────── */
 
 /** FM10 — the email in settings is read-only unless a verified change flow exists (a "verify / we'll send a link" note). */
@@ -1146,3 +1161,118 @@ export const fileHints = async (page) => (await lib(page), page.evaluate(() => {
   }
   return out;
 }).catch(() => []));
+
+/* ───────────────────────── FM17 sign-up asks for the password twice (5.9.0) ───────────────────────── */
+
+const MISMATCH_RE = /match|same|identical|differ|mismatch|again|совпад/i;
+
+/**
+ * FM17 (5.9.0, HOLDLINE / VETTED testers: "no confirm password on registration — a typo locks me out"). The sign-up
+ * form has a second password field, and two different passwords are refused in the form: a "Passwords do not match"
+ * message next to the confirm field (text, aria-invalid with a message, or the native bubble of setCustomValidity),
+ * nothing sent, no navigation. forms.signupConfirmPassword: false — the product decided on one field.
+ */
+export async function signupConfirmPassword(page) {
+  const forms = (await describeForms(page)).filter((f) => f.kind === "signup" && f.fields.some((x) => x.role === "password"));
+  if (!forms.length) return [{ id: "FM17", na: true, what: "no sign-up form with a password on this page", where: new URL(page.url()).pathname }];
+  const f = forms[0];
+  const pws = f.fields.filter((x) => x.role === "password" && !x.readOnly);
+  if (pws.length < 2) return [{ id: "FM17", what: `${formName(f)} asks for the password once — add "Confirm password" and refuse two different values in the form ("Passwords do not match") [FM17, signup-confirm]`, where: f.where, selector: f.selector }];
+  const [pw, confirm] = [pws[0], pws[pws.length - 1]];
+  const sb = await sandbox(page, "ok");
+  const out = [];
+  try {
+    await page.evaluate(() => window.__bsf.mark());
+    await fillForm(page, f, { [pw.id]: "Babysitter-Test-12345!", [confirm.id]: "Babysitter-Other-67890!" });
+    await page.locator(`[data-bsf="${confirm.id}"]`).first().blur().catch(() => {});
+    sb.mark();
+    await clickSubmit(page, String(f.index));
+    const sent = await waitSent(page, sb, 2000);
+    await page.waitForTimeout(400);
+    const o = await page.evaluate((i) => window.__bsf.outcome(i), f.index).catch(() => null);
+    const e = await page.evaluate((id) => window.__bsf.errorsFor(id), confirm.id).catch(() => null);
+    const native = await page.locator(`[data-bsf="${confirm.id}"]`).first().evaluate((el) => (el.validity && !el.validity.valid ? el.validationMessage : ""), null, { timeout: 1500 }).catch(() => "");
+    const near = (e?.inline || []).some((l) => MISMATCH_RE.test(l)) || MISMATCH_RE.test(native);
+    const anywhere = near || (o?.errors || []).some((l) => MISMATCH_RE.test(l)) || (e?.elsewhere || []).some((l) => MISMATCH_RE.test(l));
+    const real = sent.filter((x) => !x.tracking);
+    if (real.length || o?.urlChanged) out.push({ id: "FM17", what: `${formName(f)} ${real.length ? "sends" : "goes on with"} two different passwords — check "Confirm password" in the form before sending ("Passwords do not match", under the field) [FM17, signup-confirm]`, where: f.where, selector: f.selector });
+    else if (!anywhere) out.push({ id: "FM17", what: `${formName(f)}: two different passwords are not sent, but nothing says why — show "Passwords do not match" under "${confirm.label || "Confirm password"}" [FM17, signup-confirm]`, where: confirm.where, selector: confirm.selector });
+    else if (!near) out.push({ id: "FM17", soft: true, what: `${formName(f)}: "passwords do not match" is said away from the confirm field (a toast or the top of the form) — say it under "${confirm.label || "Confirm password"}" [FM17, signup-confirm]`, where: confirm.where, selector: confirm.selector });
+  } finally { await sb.stop(); }
+  return out;
+}
+
+/* ───────────────────────── FM18 the e-mail carries over to "Forgot password?" (5.9.0) ───────────────────────── */
+
+/**
+ * FM18 (5.9.0, WALKTHRU / SHORTLIST testers: "I typed my email, pressed Forgot password and had to type it again").
+ * On the sign-in page an e-mail is typed, the "Forgot password?" link is clicked (not opened by its href: many
+ * products build the query from state on click), and the e-mail field of the reset page must hold it — passed by
+ * query, state or storage, judged by the field's value only. No link / no e-mail field: a note (FM7 reports those).
+ */
+export async function forgotPrefill(page, signInPath) {
+  const typed = "prefill.babysitter@example.com";
+  await page.goto(signInPath, { waitUntil: "load" }).catch(() => {});
+  await settle(page);
+  const forms = await describeForms(page);
+  const f = forms.find((x) => x.kind === "signin" && x.fields.some((y) => y.role === "email")) || forms.find((x) => x.fields.some((y) => y.role === "email"));
+  const email = f && f.fields.find((y) => y.role === "email" && !y.readOnly);
+  if (!email) return [{ id: "FM18", na: true, what: `${signInPath} has no e-mail field to type into`, where: signInPath }];
+  const link = page.locator("a, button, [role=button]").filter({ hasText: FORGOT_RE }).filter({ visible: true }).first();
+  if (!(await link.count())) return [{ id: "FM18", na: true, what: `${signInPath} has no "Forgot password?" link (FM7 reports it)`, where: signInPath }];
+  await page.locator(`[data-bsf="${email.id}"]`).first().fill(typed, { timeout: 3000 }).catch(() => {});
+  await page.locator(`[data-bsf="${email.id}"]`).first().blur().catch(() => {});
+  const label = (await link.innerText({ timeout: 2000 }).catch(() => "")).trim().slice(0, 40);
+  await link.click({ timeout: 3000 }).catch(() => {});
+  await settle(page, 600);
+  await lib(page);
+  const where = new URL(page.url()).pathname;
+  const value = await page.evaluate(() => {
+    const B = window.__bsf;
+    const f = Array.from(document.querySelectorAll("input")).filter(B.vis).find((i) => B.roleOf(i) === "email");
+    return f ? f.value : null;
+  }).catch(() => null);
+  if (value === null) return [{ id: "FM18", na: true, what: `"${label}" opened ${where} with no e-mail field (FM7 reports it)`, where }];
+  if (value.trim().toLowerCase() === typed) return [];
+  return [{ id: "FM18", soft: true, what: `the e-mail typed on ${signInPath} is not carried to ${where}${value ? ` (it holds "${value.slice(0, 40)}")` : " (the field is empty)"} — pass it on ("${label}" → ${where}?email=…) and prefill the field [FM18, forgot-pw]`, where }];
+}
+
+/* ───────────────────────── FM19 a read-only field looks read-only (5.9.0) ───────────────────────── */
+
+/**
+ * FM19 (5.9.0, VETTED / HOLDLINE settings: the account e-mail is read-only — FM10 asks for that — but it looked exactly
+ * like the editable name beside it, so testers typed into it and "nothing happened"). A visible input / textarea that
+ * is readonly or aria-readonly must differ from an editable field of the same page in at least one of: fill, border
+ * (colour, style, width — the field's own, or its frame's when the field draws none), cursor, text colour. Pickers
+ * that open on click (role=combobox, aria-haspopup, a pointer cursor) are controls, not read-only fields.
+ */
+export const readOnlyLook = async (page) => (await lib(page), page.evaluate(() => {
+  const B = window.__bsf;
+  const out = [];
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  const TEXTY = "input:not([type]), input[type=text], input[type=email], input[type=tel], input[type=url], input[type=number], input[type=password], input[type=search], textarea";
+  const fields = Array.from(document.querySelectorAll(TEXTY)).filter((f) => B.vis(f) && !f.disabled && !f.closest("[aria-hidden=true], [inert]"));
+  const ro = (f) => f.readOnly || f.getAttribute("aria-readonly") === "true";
+  const look = (f) => {
+    const own = getComputedStyle(f);
+    const draws = (cs) => window.__uiRGBA(cs.backgroundColor)[3] > 0.05 || ["Top", "Right", "Bottom", "Left"].some((s) => parseFloat(cs[`border${s}Width`]) > 0 && cs[`border${s}Style`] !== "none");
+    // a framed field (an icon + input in a bordered box) draws its look on the frame
+    const box = draws(own) || !f.parentElement ? f : f.parentElement;
+    const cs = box === f ? own : getComputedStyle(box);
+    return {
+      fill: cs.backgroundColor, border: ["Top", "Right", "Bottom", "Left"].map((s) => `${cs[`border${s}Width`]} ${cs[`border${s}Style`]} ${cs[`border${s}Color`]}`).join("|"),
+      cursor: own.cursor === "auto" ? "text" : own.cursor, color: own.color,
+    };
+  };
+  const editable = fields.filter((f) => !ro(f));
+  if (!editable.length) return out;
+  const looks = editable.map(look);
+  for (const f of fields.filter(ro)) {
+    if (f.matches("[role=combobox], [aria-haspopup]:not([aria-haspopup=false])") || getComputedStyle(f).cursor === "pointer") continue;
+    const l = look(f);
+    const twin = looks.findIndex((e) => e.fill === l.fill && e.border === l.border && e.cursor === l.cursor && e.color === l.color);
+    if (twin < 0) continue;
+    out.push({ id: "FM19", what: `the read-only field "${B.labelOf(f).slice(0, 40)}" looks exactly like the editable "${B.labelOf(editable[twin]).slice(0, 40)}" (same fill, border, cursor and text colour) — show that it cannot be typed in: a muted fill, no border or a dashed one, cursor: default / not-allowed, or plain text with a "Change" action [FM19, read-only]`, where: B.where(f), selector: B.selector(f) });
+  }
+  return out;
+}));

@@ -1,0 +1,3 @@
+<!doctype html><html><body><main><h1>Reset your password</h1>
+<form id="f"><label for="e">Email</label><input id="e" type="email" name="email"><button type="submit">Send reset link</button></form>
+<script>const q = new URLSearchParams(location.search).get('email'); if (q) document.getElementById('e').value = q;</script></main></body></html>

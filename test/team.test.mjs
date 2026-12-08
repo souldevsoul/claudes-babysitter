@@ -155,7 +155,8 @@ try {
   assert.ok(!/tools\/claudes-babysitter/.test(md));
   const pj = JSON.parse(readFileSync(join(d, "package.json"), "utf8"));
   assert.equal(pj.scripts.babysitter, "babysitter"); assert.equal(pj.scripts.prepare, "babysitter install-hooks");
-  assert.match(readFileSync(hookOf(d), "utf8"), /node_modules\/claudes-babysitter\/bin\/hook-pre-commit\.mjs/);
+  // 5.9.0: the gate is looked up at run time, node_modules first
+  assert.match(readFileSync(hookOf(d), "utf8"), /"\$TOP\/node_modules\/claudes-babysitter"[^\n]*"\$d\/bin\/hook-pre-commit\.mjs"/);
   assert.match(readFileSync(join(d, "BABYSITTER-ADOPTION.md"), "utf8"), /`npx --no babysitter audit`/);
   ok("init in package mode (auto-detected): hooks, CLAUDE.md, scripts, git gate — no machine paths, npx --no only");
 

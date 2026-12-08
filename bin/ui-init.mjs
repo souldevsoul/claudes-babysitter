@@ -85,6 +85,9 @@ const ACCEPTANCE_DEFAULTS = {
   currencies: ["EUR", "USD"],
   noTax: true,
   forbiddenPages: ["/gdpr", "/press", "/currency"],
+  // 5.9.0: the footer's legal order (F1) and the console errors / failed requests a product expects (E1)
+  legalOrder: ["terms", "payment", "cancellation", "refund", "other", "privacy", "cookies", "cookie-settings"],
+  consoleAllow: [],
   skip: [],
   skipReasons: {},
 };
@@ -246,10 +249,12 @@ const need = [".babysitter/", ...(mode === "vendor" ? [`${toolRel}/node_modules/
 if (need.length) { write(giPath, `${gi.trimEnd()}\n\n# claudes-babysitter\n${need.join("\n")}\n`); say(`ignored ${need.join(", ")}`, giPath); }
 
 /* ───────── 6b. git pre-commit gate (every commit, whoever makes it) ───────── */
-if (!has("no-git-hook") && mode === "package") {
-  // the same gate `prepare` installs on every npm install: runs node_modules/claudes-babysitter, keeps a foreign hook
+if (!has("no-git-hook") && (mode === "package" || mode === "vendor")) {
+  // the same gate `prepare` installs on every npm install: finds node_modules/claudes-babysitter, else the vendored
+  // tools/claudes-babysitter, at run time (5.9.0: vendored products got a node_modules-only hook that checked nothing);
+  // keeps a foreign hook
   const r = DRY ? { status: 0 } : spawnSync(process.execPath, [join(TOOL, "bin/install-hooks.mjs"), repo, "--force"], { encoding: "utf8" });
-  if (r.status === 0) say("git pre-commit gate + post-merge / post-rewrite re-check (run the node_modules copy; reinstalled on every npm install by \"prepare\")", join(repo, ".git/hooks/pre-commit"));
+  if (r.status === 0) say(`git pre-commit gate + post-merge / post-rewrite re-check (run the ${mode === "vendor" ? "vendored" : "node_modules"} copy; reinstalled on every npm install by \"prepare\")`, join(repo, ".git/hooks/pre-commit"));
 } else if (!has("no-git-hook")) {
   const gitDir = (() => { try { return execSync("git rev-parse --git-dir", { cwd: repo, encoding: "utf8" }).trim(); } catch { return null; } })();
   if (gitDir) {
@@ -284,8 +289,10 @@ const runCmd = mode === "package" ? "babysitter" : mode === "vendor" ? `node ${t
 {
   const pj = readJson(join(repo, "package.json"));
   pj.scripts ||= {};
-  if (mode === "package" && !pj.scripts.prepare) { pj.scripts.prepare = "babysitter install-hooks"; write(join(repo, "package.json"), JSON.stringify(pj, null, 2) + "\n"); say('added "prepare": "babysitter install-hooks" (every clone gets the git gate on npm install)', join(repo, "package.json")); }
-  else if (mode === "package" && !/babysitter install-hooks/.test(pj.scripts.prepare)) say(`"prepare" is taken ("${pj.scripts.prepare}") — append: && babysitter install-hooks`);
+  // 5.9.0: a vendored copy installs its hooks on npm install too
+  const prepare = mode === "package" ? "babysitter install-hooks" : mode === "vendor" ? `node ${toolRel}/bin/install-hooks.mjs` : null;
+  if (prepare && !pj.scripts.prepare) { pj.scripts.prepare = prepare; write(join(repo, "package.json"), JSON.stringify(pj, null, 2) + "\n"); say(`added "prepare": "${prepare}" (every clone gets the git gate on npm install)`, join(repo, "package.json")); }
+  else if (prepare && !/install-hooks/.test(pj.scripts.prepare)) say(`"prepare" is taken ("${pj.scripts.prepare}") — append: && ${prepare}`);
   if (!pj.scripts.babysitter || /claudes-babysitter|bin\/babysitter\.mjs|^babysitter$/.test(pj.scripts.babysitter)) {
     if (pj.scripts.babysitter !== runCmd) {
       pj.scripts.babysitter = runCmd;

@@ -33,8 +33,140 @@ export const DEFAULTS = {
   analyticsHosts: ["googletagmanager.com", "google-analytics.com", "analytics.google.com", "plausible.io", "segment.io", "segment.com", "hotjar.com", "connect.facebook.net", "clarity.ms", "posthog.com", "mixpanel.com", "amplitude.com", "vercel-insights.com", "va.vercel-scripts.com"],
   auth: { signIn: null, signUp: null, settings: null, passwordless: false },
   policyPaths: [],
+  // 5.9.0 (HOLDLINE / VETTED / WALKTHRU / SHORTLIST testers, Dec 2026): the order of the footer's legal links (F1).
+  // Each entry is a built-in group — terms, payment, cancellation, refund, other, privacy, cookies, cookie-settings —
+  // or a regular expression (source, case-insensitive) matched against a link's words or href, which makes its own
+  // group. A legal link no entry names falls into "other"; with no "other" entry it may sit anywhere.
+  legalOrder: ["terms", "payment", "cancellation", "refund", "other", "privacy", "cookies", "cookie-settings"],
+  // 5.9.0 E1: console errors / failed same-origin requests that are expected — regex sources matched against the
+  // message or the URL
+  consoleAllow: [],
+  // 5.9.0 M1: how many routes per audience (public, signed in) the currency check visits; legal, pricing, checkout and
+  // top-up pages are always visited on top of the cap
+  currencyRoutes: 20,
   skip: [],
 };
+
+/* ─────────────── E1 console errors and failed requests ─────────────── */
+/**
+ * E1 — 5.9.0 (HOLDLINE / VETTED / SHORTLIST, Dec 2026): testers opened DevTools and filed what the run never listened
+ * to — a hydration error on every page, a 404 for the hero image, a 500 from /api/me on the dashboard. Attach before
+ * the page is opened; `stop()` detaches and returns the findings: every console error and uncaught page error, and
+ * every same-origin response ≥ 400 (document, script, style, image, font, fetch / XHR). Third-party failures are the
+ * third party's ("Failed to load resource" console lines are covered by the responses, so they are not counted twice);
+ * /favicon.ico is 6.11's. `allow`: regex sources (acceptance.consoleAllow) matched against the message or the URL.
+ */
+export function watchConsole(page, { allow = [], origin = null } = {}) {
+    const res = allow.map((x) => { try { return new RegExp(x, "i"); } catch { return null; } }).filter(Boolean);
+    const allowed = (s) => res.some((r) => r.test(s));
+    const errors = [], failed = [];
+    const onConsole = (m) => {
+        if (m.type() !== "error") return;
+        const t = m.text();
+        if (/^Failed to load resource\b/i.test(t)) return;
+        errors.push({ text: t, at: m.location()?.url || "" });
+    };
+    const onPageError = (e) => errors.push({ text: `uncaught ${e.name || "Error"}: ${e.message}`, at: "" });
+    const onResponse = (r) => {
+        const st = r.status();
+        if (st < 400) return;
+        let u;
+        try { u = new URL(r.url()); } catch { return; }
+        const own = origin || (() => { try { return new URL(page.url()).origin; } catch { return null; } })();
+        if (u.origin !== own || /\/favicon\.ico$/.test(u.pathname)) return;
+        failed.push({ url: u.pathname + u.search, status: st, type: r.request().resourceType() });
+    };
+    page.on("console", onConsole);
+    page.on("pageerror", onPageError);
+    page.on("response", onResponse);
+    return {
+        stop() {
+            page.off("console", onConsole);
+            page.off("pageerror", onPageError);
+            page.off("response", onResponse);
+            return consoleFindings({ errors, failed }, allowed);
+        },
+    };
+}
+/** E1 — pure: one finding per distinct message / failed URL, the allow-list applied. */
+export function consoleFindings({ errors = [], failed = [] }, allowed = () => false) {
+    const out = [], seen = new Set();
+    for (const e of errors) {
+        const t = e.text.replace(/\s+/g, " ").trim();
+        if (!t || allowed(t) || (e.at && allowed(e.at)) || seen.has(t)) continue;
+        seen.add(t);
+        out.push({ what: `console error: "${t.slice(0, 160)}" — fix it, or list it in acceptance.consoleAllow with the reason [E1]`, where: e.at ? e.at.slice(0, 120) : "console" });
+    }
+    for (const f of failed) {
+        const k = `${f.status} ${f.url}`;
+        if (allowed(f.url) || allowed(k) || seen.has(k)) continue;
+        seen.add(k);
+        out.push({ what: `${f.type === "document" ? "the page" : f.type} ${f.url} answers ${f.status} while the page loads [E1]`, where: f.url.slice(0, 120) });
+    }
+    return out;
+}
+
+/* ─────────────── F1 legal links ─────────────── */
+const LEGAL_NAMES = { terms: "Terms", payment: "Payment terms", cancellation: "Cancellation", refund: "Refunds", other: "other terms and policies", privacy: "Privacy", cookies: "Cookies", "cookie-settings": "Cookie settings" };
+/**
+ * The built-in group of a footer link, or null when it is not a legal link. 5.9.0: any link to a terms / policy page
+ * is legal — "Specialist terms", "Supplier agreement", "Acceptable use policy" were not, so a footer that put them
+ * after Privacy passed F1 (VETTED, Dec 2026).
+ */
+export function legalGroup(text = "", href = "") {
+    const t = String(text).replace(/\s+/g, " ").trim(), h = String(href);
+    if (/manage cookies|cookie (settings|preferences|choices)|privacy (settings|choices)|your privacy choices/i.test(t)) return "cookie-settings";
+    if (/\bcookie/i.test(t) || (!t && /cookie/i.test(h))) return "cookies";
+    if (/\bprivacy\b/i.test(t) || (!t && /privacy/i.test(h))) return "privacy";
+    if (/^(general |customer |user |website |platform )?(terms( (of|and) (service|use|conditions))?|conditions( of use)?|terms & conditions|t&cs?|user agreement)$/i.test(t) || (!t && /\/terms(-of-(service|use)|-and-conditions)?\/?$/i.test(h))) return "terms";
+    if (/\b(payment|billing)\b.*\b(terms|policy|conditions)\b|^payments?$/i.test(t) || /\/(payment|billing)s?(-(terms|policy))?\/?$/i.test(h)) return "payment";
+    if (/\bcancell?ation|\bcancel\b/i.test(t) || /\/cancell?ation/i.test(h)) return "cancellation";
+    if (/\brefunds?\b|\breturns?\b policy/i.test(t) || /\/refunds?(-policy)?\/?$/i.test(h)) return "refund";
+    if (/\b(terms|policy|policies|agreement|notice|legal|disclaimer|aml|kyc|gdpr|acceptable use|imprint|impressum|dpa|eula|modern slavery|accessibility statement|complaints)\b/i.test(t)
+        || /\/(legal|policy|policies|terms|aml|kyc|gdpr|disclaimer|imprint|acceptable-use|[a-z]+(-[a-z]+)*-(policy|terms|agreement|notice))(\/|$)/i.test(h)) return "other";
+    return null;
+}
+/**
+ * F1 — pure: the footer's links in order ({ t, href, where, selector }) against `acc.legalOrder`. Every link that comes
+ * after a link of a later group is a finding (one each). With `acc.footerManageCookies`, a Cookie Policy and a "Manage
+ * cookies" right after it must exist.
+ */
+export function legalOrderFindings(links = [], acc = DEFAULTS) {
+    const order = acc.legalOrder || DEFAULTS.legalOrder;
+    const custom = order.map((e, i) => (LEGAL_NAMES[e] ? null : { i, re: (() => { try { return new RegExp(e, "i"); } catch { return null; } })() })).filter((x) => x && x.re);
+    const rankOf = (l) => {
+        const c = custom.find((x) => x.re.test(l.t) || x.re.test(l.href));
+        if (c) return { rank: c.i, group: order[c.i] };
+        const g = legalGroup(l.t, l.href);
+        if (!g) return null;
+        const i = order.indexOf(g);
+        if (i >= 0) return { rank: i, group: g };
+        const o = order.indexOf("other");
+        return { rank: o >= 0 ? o : -1, group: g };
+    };
+    const legal = links.map((l) => ({ ...l, ...(rankOf(l) || {}) })).filter((l) => l.group);
+    const out = [];
+    const human = order.map((e) => LEGAL_NAMES[e] || `/${e}/`).join(", ");
+    const at = (el) => ({ where: el.where, selector: el.selector });
+    let max = null;
+    for (const l of legal) {
+        if (l.rank < 0) continue;
+        if (max && l.rank < max.rank) {
+            if (l.group === "terms" && order[0] === "terms")
+                out.push({ what: `legal links start with "${legal[0].t}" — Terms comes first, then ${order.slice(1, 4).map((e) => LEGAL_NAMES[e] || e).join(", ")} … (acceptance.legalOrder) [F1, BQA 6]`, ...at(legal[0]) });
+            else
+                out.push({ what: `"${l.t}" (${LEGAL_NAMES[l.group] || l.group}) comes after "${max.t}" (${LEGAL_NAMES[max.group] || max.group}) — legal links run ${human} (acceptance.legalOrder) [F1, BQA 6]`, ...at(l) });
+        }
+        if (!max || l.rank > max.rank) max = l;
+    }
+    const ci = legal.findIndex((l) => l.group === "cookies"), mi = legal.findIndex((l) => l.group === "cookie-settings");
+    if (acc.footerManageCookies) {
+        if (ci < 0) out.push({ what: "footer has no Cookie Policy link [F1, BQA 6]", where: "footer" });
+        if (mi < 0) out.push({ what: 'footer has no "Manage cookies" — it goes right after Cookie Policy [F1, BQA 6/7]', where: "footer" });
+        else if (ci >= 0 && mi !== ci + 1) out.push({ what: '"Manage cookies" does not follow Cookie Policy directly [F1, BQA 6]', ...at(legal[mi]) });
+    }
+    return out;
+}
 
 export function acceptanceConfig(cfg = {}) {
   const a = cfg.acceptance || {};
@@ -274,42 +406,24 @@ export const clippedControls = (page) => page.evaluate(() => {
 /* ─────────────── footer ─────────────── */
 
 /** F1–F5 — the footer the business signs off: legal order, © line, company line, support email, payment logos. */
-export const footer = (page, acc = DEFAULTS) => page.evaluate((acc) => {
+export async function footer(page, acc = DEFAULTS) {
+    const r = await footerRead(page, acc);
+    if (!r.legalLinks)
+        return r.out;
+    const f1 = legalOrderFindings(r.legalLinks, acc).map((x) => ({ id: "F1", ...x }));
+    // F1 first, as the old in-page check reported it
+    return [...f1, ...r.out];
+}
+const footerRead = (page, acc) => page.evaluate((acc) => {
     const out = [];
     const f = Array.from(document.querySelectorAll("footer, [role=contentinfo]")).filter((x) => window.__uiVisible(x)).pop();
     if (!f)
-        return [{ id: "F0", what: "page has no footer [F0, BQA 6/10]", where: "body" }];
+        return { out: [{ id: "F0", what: "page has no footer [F0, BQA 6/10]", where: "body" }], legalLinks: null };
     const text = f.innerText.replace(/\s+/g, " ");
     const push = (id, what, el) => out.push({ id, what, where: el ? window.__uiDescribe(el) : "footer", selector: el ? window.__uiSelector(el) : undefined });
-    // F1 legal order
-    const links = Array.from(f.querySelectorAll("a, button")).filter((a) => window.__uiVisible(a)).map((a) => ({ el: a, t: (a.textContent || "").replace(/\s+/g, " ").trim(), href: a.getAttribute("href") || "" }));
-    const kind = (l) => /manage cookies|cookie (settings|preferences)|cookie choices/i.test(l.t) ? "manage"
-        : /cookie/i.test(l.t) || /cookie/i.test(l.href) ? "cookies"
-            : /^terms|terms of (service|use)|conditions/i.test(l.t) || /\/terms/i.test(l.href) ? "terms"
-                : /privacy/i.test(l.t) || /\/privacy/i.test(l.href) ? "privacy"
-                    : /policy|refund|aml|kyc|gdpr|legal|disclaimer|cancellation|acceptable use|responsible/i.test(l.t) || /\/(legal|refund|aml|kyc|gdpr|cancellation)/i.test(l.href) ? "legal" : null;
-    const legal = links.map((l) => ({ ...l, k: kind(l) })).filter((l) => l.k);
-    if (legal.length) {
-        const ks = legal.map((l) => l.k);
-        const at = (k) => ks.indexOf(k);
-        if (at("terms") !== 0 && at("terms") >= 0)
-            push("F1", `legal links start with "${legal[0].t}" — Terms comes first, then Privacy [F1, BQA 6]`, legal[0].el);
-        if (at("privacy") >= 0 && at("terms") >= 0 && at("privacy") !== at("terms") + 1)
-            push("F1", "Privacy Policy does not follow Terms directly [F1, BQA 6]", legal[at("privacy")].el);
-        const ci = at("cookies"), mi = at("manage");
-        if (acc.footerManageCookies) {
-            if (ci < 0)
-                push("F1", "footer has no Cookie Policy link [F1, BQA 6]");
-            if (mi < 0)
-                push("F1", 'footer has no "Manage cookies" — it goes right after Cookie Policy [F1, BQA 6/7]');
-            else if (ci >= 0 && mi !== ci + 1)
-                push("F1", '"Manage cookies" does not follow Cookie Policy directly [F1, BQA 6]', legal[mi].el);
-            if (ci >= 0 && mi >= 0 && Math.max(ci, mi) !== ks.length - 1)
-                push("F1", "Cookie Policy + Manage cookies are not the last legal links [F1, BQA 6]", legal[ks.length - 1].el);
-        }
-        else if (ci >= 0 && ci !== ks.length - 1 && !(mi === ks.length - 1 && mi === ci + 1))
-            push("F1", "Cookie Policy is not the last legal link [F1, BQA 6]", legal[ci].el);
-    }
+    // F1 legal order: the footer's links in order; which of them are legal, and in what order they must run, is decided
+    // in Node (legalOrderFindings) so acceptance.legalOrder can hold the product's own groups
+    const legalLinks = Array.from(f.querySelectorAll("a, button")).filter((a) => window.__uiVisible(a)).map((a) => ({ t: (a.textContent || "").replace(/\s+/g, " ").trim(), href: a.getAttribute("href") || "", where: window.__uiDescribe(a), selector: window.__uiSelector(a) }));
     // F2 © line has no logo
     const copy = Array.from(f.querySelectorAll("*")).filter((e) => e.children.length < 6 && /©|\(c\)\s*\d{4}|copyright/i.test(e.textContent || "") && window.__uiVisible(e)).sort((a, b) => a.textContent.length - b.textContent.length)[0];
     if (!copy)
@@ -398,7 +512,7 @@ export const footer = (page, acc = DEFAULTS) => page.evaluate((acc) => {
                 push("F5", `"We accept" is set in ${font}, the site uses ${bodyFont} [F5, BQA 6]`, acceptEl);
         }
     }
-    return out;
+    return { out, legalLinks };
 }, acc);
 
 /* ─────────────── cookies ─────────────── */
@@ -1008,6 +1122,70 @@ export const currencyMentions = (page) => page.evaluate(() => {
     }
     return found;
 });
+
+/**
+ * M1 — the routes the currency check visits, per audience. 5.9.0 (HOLDLINE / WALKTHRU, Dec 2026): M1 visited the first
+ * six routes and two currencies, so a third currency, a refund policy quoting "£" on a EUR site and a checkout page far
+ * down routes.json were never looked at. Now: every route up to `max` (acceptance.currencyRoutes, 20), and on top of
+ * the cap every page where money is the point — legal and policy pages, pricing / plans, checkout, billing, top-up,
+ * wallet, credits. Returns { routes, left } (left: how many were not visited, for the "not tested" note).
+ */
+export const MONEY_PAGE_RE = /(^|\/)(pricing|prices|plans?|checkout|billing|top-?up|wallet|credits?|payments?|subscribe|subscription|upgrade|buy|purchase|cart|order)(\/|$)/i;
+export function currencyRoutePlan(routes = [], { max = 20, acc = DEFAULTS } = {}) {
+    const must = routes.filter((r) => MONEY_PAGE_RE.test(r.path) || isPolicyPath(r.path, acc));
+    const rest = routes.filter((r) => !must.includes(r));
+    const take = [...must, ...rest.slice(0, Math.max(0, max - must.length))];
+    // in the order of routes.json
+    const chosen = routes.filter((r) => take.includes(r));
+    return { routes: chosen, left: routes.length - chosen.length };
+}
+/** M1 — pure: the mentions of a configured currency other than the chosen one (once per text and place). */
+export function foreignCurrency(mentions = [], code, currencies = []) {
+    const seen = new Set();
+    return mentions.filter((m) => m.code !== code && currencies.includes(m.code) && !seen.has(`${m.text}|${m.where}`) && seen.add(`${m.text}|${m.where}`));
+}
+/**
+ * M1 — what the tabs of the page say that is not on screen: the text of every inactive tab panel (5.9.0, WALKTHRU: the
+ * pricing page's "Teams" tab kept "$" after switching to EUR; only the open "Personal" tab was read). The hidden
+ * panels' DOM text is read first (panels rendered but hidden); then each inactive tab of each tablist is activated in
+ * turn (a click — panels rendered on demand) and the page read again. A currency switcher drawn as
+ * tabs is left alone. At most `maxTabs` tabs per page. → [{ code, text, where }]
+ */
+export async function tabCurrencyMentions(page, { maxTabs = 12 } = {}) {
+    const read = () => page.evaluate(() => {
+        const SYM = { "$": "USD", "US$": "USD", "€": "EUR", "£": "GBP", "₸": "KZT", "₼": "AZN", "zł": "PLN" };
+        const re = /(US\$|[$€£₸₼]|zł)\s?\d[\d,.\s]*|\d[\d,.\s]*\s?(US\$|[$€£₸₼]|zł|USD|EUR|GBP|KZT|AZN|PLN)\b|\b(USD|EUR|GBP|KZT|AZN|PLN)\s?\d[\d,.]*/g;
+        const out = [];
+        for (const p of Array.from(document.querySelectorAll("[role=tabpanel]"))) {
+            const tab = p.id ? document.querySelector(`[role=tab][aria-controls="${CSS.escape(p.id)}"]`) : null;
+            const label = ((tab && tab.textContent) || p.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 40);
+            for (const m of (p.textContent || "").matchAll(re)) {
+                const code = (m[0].match(/USD|EUR|GBP|KZT|AZN|PLN/) || [])[0] || SYM[(m[0].match(/US\$|[$€£₸₼]|zł/) || [])[0]];
+                if (code) out.push({ code, text: m[0].trim(), where: `tab panel${label ? ` "${label}"` : ""}` });
+            }
+        }
+        return out;
+    });
+    const found = await read().catch(() => []);
+    // what the page shows anyway (the open tab, the rest of the page) is currencyMentions' — only what a tab adds counts
+    const known = new Set([...(await currencyMentions(page).catch(() => [])), ...found].map((m) => `${m.code}|${m.text}`));
+    const CUR_ONLY = /^[\s$€£₸₼]*(USD|EUR|GBP|KZT|AZN|PLN|UAH|TRY|JPY|RUB)[\s$€£₸₼]*$/i;
+    const tabs = page.locator("[role=tablist] [role=tab]").filter({ visible: true });
+    const n = Math.min(await tabs.count().catch(() => 0), maxTabs);
+    const url = page.url();
+    for (let i = 0; i < n; i++) {
+        const tab = tabs.nth(i);
+        const [label, selected] = await tab.evaluate((t) => [(t.textContent || "").trim(), t.getAttribute("aria-selected") === "true" || t.getAttribute("data-state") === "active"]).catch(() => ["", true]);
+        if (selected || CUR_ONLY.test(label)) continue;
+        await tab.click({ timeout: 2500 }).catch(() => { });
+        await page.waitForTimeout(350);
+        if (page.url() !== url) { await page.goBack().catch(() => { }); break; } // a tab that navigates is a link; that page is visited on its own
+        for (const m of await currencyMentions(page).catch(() => []))
+            if (!known.has(`${m.code}|${m.text}`) && known.add(`${m.code}|${m.text}`))
+                found.push({ ...m, where: `tab "${label.slice(0, 40)}" ${m.where}` });
+    }
+    return found;
+}
 
 /** Pick a currency in the site's switcher (header first). Never hangs: every click is bounded. */
 export async function chooseCurrency(page, code) {

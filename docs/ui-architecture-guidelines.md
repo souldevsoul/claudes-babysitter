@@ -32,7 +32,7 @@ Tags like `[P06]` reference the bug pattern IDs in `nexus-ui-consistency-bugs.js
 
 1.11 One `Logo` component is the only way to render the brand mark (header, footer, auth, emails). **NEVER** redraw it with divs/text. Its SVG `viewBox` **MUST** contain all paths including stroke width (no clipping). A page renders the logo once: if the layout renders it, the page does not. Favicon, apple-touch and PWA icons are generated from the same Logo source; boilerplate icons **MUST** be deleted. The logo link wraps the mark only (`inline-flex`, sized to the logo); **NEVER** a block or stretched flex item. `[P25, P51, P58]`
 
-1.12 Icons come from one library (e.g. Lucide). **NEVER** OS emoji as UI icons, labels or list bullets, including in seeded/demo data. A product whose brand voice uses emoji may opt out explicitly (`allow.emoji` in `ui-guardrails.config.json`, with a reason). `[P40]`
+1.12 Icons come from one library (e.g. Lucide). **NEVER** OS emoji as UI icons, labels or list bullets, including in seeded/demo data — dingbats and symbol characters used as icons (❚❚, ✓, ✦, ➜, ★, ☰) count as emoji; arrows in running text (→), currency and math signs do not. A product whose brand voice uses emoji may opt out explicitly (`allow.emoji` in `ui-guardrails.config.json`, with a reason). `[P40]`
 
 1.13 Badges straddling a card edge ("Popular", "Best value"): the card **MUST NOT** clip them (`overflow-visible` on the card, or the badge rendered outside the clipped layer). Position is one rule for the whole product (centred on the top edge). Two badges on one card **MUST NOT** overlap. `[P24]`
 

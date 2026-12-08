@@ -2,6 +2,66 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 5.9.0 — what the testers caught and the tool did not (2026-12-08)
+
+70 tester cards from HOLDLINE, VETTED, WALKTHRU and SHORTLIST (Nexus, 6–8 Dec 2026) were mapped against 5.8.1. Every
+in-scope card the tool missed is now a check with a fixture that fails on 5.8.1 (`test/misses-590-a|b|c|d1|d2.test.mjs`,
+`test/hooks-vendor.test.mjs`; the browser parts need one Chrome, `NO_BROWSER=1` runs the pure parts). Details and the
+hard / soft split per check: `docs/checks-layout.md`, `docs/checks-forms.md`, `docs/checks-content.md`,
+`docs/acceptance.md` (the 5.9.0 sections).
+
+**Checks that missed a card**
+- **6.4** contrast is judged on painted text under `aria-hidden` too (a ghost "01" at 1.1:1, a mockup caption at 2.0:1).
+  sr-only, `[hidden]`, zero opacity, off-screen text, a carousel slide shown nothing of and the page behind an open
+  modal stay out; size / weight stay on exposed text only (a mockup's tiny chrome is the design).
+- **1.12** emoji also covers the Misc Symbols, Dingbats and Misc Symbols-and-Arrows blocks (❚ ✓ ✦ ➜ ★ ☰), in the browser
+  and in `ui/no-emoji`. © ® ™, the Arrows block, ‼ ⁉ ℹ, ornamental quotes / brackets / circled digits, currency and math
+  signs stay allowed.
+- **M1** tries every currency of `acceptance.currencies` (was: two) on every route up to `acceptance.currencyRoutes`
+  (20) per audience (was: six), money and policy pages always, and reads tab panels that are not open.
+- **B4** reads "1 credit is £0.08" / "costs £0.08" as a rate, and a pack whose credits × the shown rate does not give its
+  shown price fails (590 × £0.08 ≠ £49.37). Only a rate marked as rounded ("≈", "about") gets rounding slack.
+- **money style**: whole amounts of one currency with and without zero cents ("€15" beside "€15.00") on one page or
+  across the site fail.
+- **A5** tries every auth page that exists (`/login`, `/register`, `/forgot-password`, `/reset-password` … and the
+  configured ones) and fails any link anywhere on the page to an auth page for a signed-in user; **FM9** reports a
+  signed-in user who is not redirected instead of staying silent.
+- **3.7 / CT21** compare header CTAs and auth links with the footer too ("Start free" vs "Create your account" for
+  /signup; "Sign in" vs "Log in").
+- **CT6** applies to date-like JSX props (`updated=`, `lastUpdated=`, `date=`, `effectiveDate=`, `publishedAt=` …).
+- **2.7 emptySpace** uses the lower median of the section gaps, so one 185 px gap among 65 px gaps fires on a 3-section
+  page; **2.23** keeps group headings across sections (FAQ categories) on one gap.
+- **2.6** card slots: heading, badge, price, first list item and CTA start on one line across a row of same-shaped cards.
+- **2.4** table figure columns: ragged numbers fail instead of being skipped; a footnote marker must not shift the digits.
+  **2.7** a single-line figure cell in a taller row sits like the row's other one-line cells (soft).
+- **2.14** a picture / svg / mockup over 64 px cut by more than 8 px by a clipping card (soft; deliberate crops left out).
+- **F1** any link to a terms / policy page is legal ("Specialist terms"), and the order is configurable as
+  `acceptance.legalOrder`. **The default changed** to the testers' order: Terms, Payment, Cancellation, Refund, other
+  terms / policies, Privacy, Cookies, Cookie settings (was: Terms, then Privacy directly). A product ordered
+  Terms, Privacy, Refund now fails F1 — reorder the footer, or set `legalOrder`.
+
+**New checks**
+- **E1** console errors, uncaught page errors and same-origin responses ≥ 400 while a page loads, public and signed in
+  (`acceptance.consoleAllow` for the expected ones).
+- **2.25** tap targets at phone widths (≤ 430 px): every control's hit area ≥ `layout.minTapTarget` (40) px, hard under
+  `layout.hardTapTarget` (32).
+- **FM17** sign-up has a confirm-password field that rejects a mismatch next to the field (`forms.signupConfirmPassword`,
+  default true).
+- **FM18** "Forgot password?" carries over the e-mail typed on sign-in (soft).
+- **FM19** a read-only field looks read-only (fill, border, cursor or text colour differs from an editable one).
+- **1.23** one CTA stretched across its column at desktop width while its siblings hug their labels.
+- **2.26** a floating fixed bar (cookie banner, toast) with unequal left and right insets.
+- **B6** a bundle costs the sum of its parts (or the sum less a stated saving), in every currency of the switcher.
+
+**Hooks in a vendored copy.** `install-hooks` wrote hooks that looked only in `node_modules/claudes-babysitter`. The
+products that vendor the tool in `tools/claudes-babysitter` (HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU, SHORTLIST) got
+"Claude's Babysitter is not installed" on every commit, and every commit went through unchecked; people wrote their own
+`.git/hooks/pre-commit.local` around it. The plain hooks and the husky lines now find the gate when they run:
+`node_modules/claudes-babysitter` first, then `tools/claudes-babysitter` (or wherever `install-hooks` itself sits in the
+repo); "not installed" only when neither exists. A `pre-commit.local` (or a replaced hand-written `pre-commit`) that
+already runs the gate is run instead of the gate, so the gate runs once. The old node_modules-only husky lines are
+replaced in place. `init --vendor` installs these hooks and adds `"prepare": "node tools/claudes-babysitter/bin/install-hooks.mjs"`.
+
 ## 5.8.2 — a policy written as data is read (2026-12-08)
 
 - A Terms page that hands its sections to a layout component — `<LegalPage sections={[{ heading: "Pro checks", body: <><p>…</p></> }]} />` — gave the copy checks 10 of its 19 headings and none of its paragraphs. The JSX text reader never looked inside attribute values, so every paragraph of every such policy was missing, and CT23 said "the copy promises insurance but no policy describes it" ten times on a site whose Terms say whose cover it is. Every rule that reads policy text (CT20 conflicting facts, refused countries, CT23) was blind to these pages, so it missed real conflicts as well. JSX in a prop (an object, an array, a function that returns it) is now read like any other: one segment per block, at its own line, each `{value}` a `{x}`, entities decoded, legal by the file's route as before.

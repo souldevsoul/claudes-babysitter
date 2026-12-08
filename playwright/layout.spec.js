@@ -97,11 +97,12 @@ for (const route of ROUTES) {
         // their dash, headings broken by a forced break, the wordmark on two lines (2.5); one slot wrapping in a row of
         // equals, stacked buttons of two widths, dividers on a stacked strip (2.6); markers / badges off their label, side
         // nav vs content, fields of one row (2.7); text over text (2.11); key–value rows (2.12); one content width (2.17);
-        // squeezed text (2.21); two-column blocks (2.22); uneven list / row gaps (2.23); section headings of one look (6.5)
+        // squeezed text (2.21); two-column blocks (2.22); uneven list / row gaps (2.23); section headings of one look (6.5);
+        // 5.9.0: card slots on one line across a row of cards (2.6), group headings evenly spaced across sections (2.23)
         test("2.5/2.6/2.7/2.11/2.12/2.17/2.21/2.22/2.23/6.5 rhythm: ranges on one line, equal slots, levels, one content width, column rules, even gaps [rhythm]", async ({ page }) => {
             await open(page, r);
             const x = await Rh.rhythmChecks(page);
-            soft(x.soft, "aligned with a decorative rule");
+            soft(x.soft, "aligned with a decorative rule / card slots 4–6 px apart");
             hard(x.hard);
         });
         test("2.7 no excess empty space between or inside sections — crops attached [empty-space]", async ({ page }) => {
@@ -249,7 +250,7 @@ test.describe("site-wide layout", () => {
         test.skip(!/desktop-1440/.test(info.project.name), scope("*", "once per run"));
         const list = ROUTES.slice(0, Number(lay.moneyRoutes ?? 20));
         test.setTimeout(60_000 + list.length * 45_000);
-        const records = [], prices = [], notTested = [], dialogFindings = [];
+        const records = [], prices = [], notTested = [], dialogFindings = [], wholes = [];
         for (const route of list) {
             const ctx = await browser.newContext({ ...info.project.use, storageState: route.auth ? storageFor(route.role) : undefined, baseURL: info.project.use.baseURL });
             const page = await ctx.newPage();
@@ -273,7 +274,8 @@ test.describe("site-wide layout", () => {
                     await page.waitForTimeout(400);
                 };
                 await page.route("**/*", (r) => (r.request().method() === "GET" ? r.continue() : r.abort()));
-                await L.moneyFormat(page, 3, { onEach });
+                const mf = await L.moneyFormat(page, 3, { onEach });
+                wholes.push({ place: route.path, whole: mf.whole });
             }
             catch (e) {
                 notTested.push(`${route.path}: ${String(e.message).split("\n")[0]}`);
@@ -281,7 +283,8 @@ test.describe("site-wide layout", () => {
             await ctx.close();
         }
         notes("money site-wide", notTested);
-        hard([...M.conversionConflicts(records), ...M.entityPriceConflicts(prices), ...dialogFindings]);
+        // 5.9.0: "€15" on one page, "€15.00" on another
+        hard([...M.conversionConflicts(records), ...M.entityPriceConflicts(prices), ...dialogFindings, ...L.decimalStyleConflicts(wholes)]);
     });
     test("6.11 favicon: present, served, the product's own (not a framework default, not another product's) [favicon]", async ({ browser }, info) => {
         test.skip(!/desktop-1440/.test(info.project.name), scope("*", "once per run"));

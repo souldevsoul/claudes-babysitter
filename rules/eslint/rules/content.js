@@ -1,8 +1,12 @@
 // Content-level rules: emoji as icons, images without reserved space.
 import { meta, elementName, getAttr, classTokens, base, resolveConst, resolveMember } from "../util.js";
 
-const EMOJI = /\p{Extended_Pictographic}/u;
-const ALLOWED = new Set(["©", "®", "™", "↔", "↕", "↩", "↪", "‼", "⁉", "ℹ"]);
+// 5.9.0: Extended_Pictographic misses dingbats used as icons ("❚❚" U+275A, ✓, ✦, ➜): the Misc Symbols, Dingbats and
+// Misc Symbols-and-Arrows blocks count too. Allowed text marks: © ® ™, the Arrows block (→ in "Next →"), ‼ ⁉ ℹ and the
+// ornamental quotes / brackets / circled digits (U+275B–U+2793). Same set as the browser check (checks.js emoji).
+const EMOJI = /[\p{Extended_Pictographic}\u2600-\u27BF\u2B00-\u2BFF]/u;
+const TEXT_MARK = /[©®™\u2190-\u21FF\u203C\u2049\u2139\u275B-\u2793]/u;
+const ALLOWED = { has: (ch) => TEXT_MARK.test(ch) };
 
 /** 1.12 — icons come from the icon set, never emoji. */
 export const noEmoji = {

@@ -1,24 +1,30 @@
 #!/usr/bin/env node
 // babysitter install-hooks [repo] [--verbose]
-// Installs the git pre-commit gate (and the post-merge / post-rewrite re-check) for a project that has claudes-babysitter as a dependency. Meant for the
+// Installs the git pre-commit gate (and the post-merge / post-rewrite re-check) for a project that has claudes-babysitter as a dependency
+// (node_modules/claudes-babysitter) or vendors it (tools/claudes-babysitter, or wherever this copy sits inside the repo). Meant for the
 // project's `prepare` script, so every clone gets the gate on `npm install` / `pnpm i`:
 //   - silent; never fails the install (always exit 0) — a missing gate is reported, not fatal
 //   - does nothing in CI or outside a git work tree (CI runs `babysitter audit --diff` instead)
-//   - idempotent; the hook calls the project's own node_modules copy, so it follows upgrades
+//   - idempotent; the hook finds the gate at run time — node_modules/claudes-babysitter first, then the vendored copy —
+//     so it follows upgrades and works in both layouts (5.9.0: a vendored product got a hook that only looked in
+//     node_modules, said "not installed" and let every commit through)
 //   - never clobbers a foreign pre-commit: it is kept as pre-commit.local and runs first
 //   - respects core.hooksPath: with husky the lines are appended (once) to .husky/<name>, the script husky's stubs run;
 //     another tool's hooks directory is written only where no hook exists, else it says what to add
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync, chmodSync } from "node:fs";
-import { join, resolve, isAbsolute } from "node:path";
+import { join, resolve, isAbsolute, relative, sep, dirname } from "node:path";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { huskyScriptsDir, appendHookBlock } from "../lib/wiring.js";
+import { MARK, AFTER_MARK, gateDirs, preCommitBody, afterBody, huskyBlocks, upgradeHookBlock, runsOurGate } from "../lib/hook-text.js";
+
+const TOOL = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const args = process.argv.slice(2);
 const verbose = args.includes("--verbose");
 const say = (m) => verbose && console.log(m);
 const warn = (m) => console.warn(`babysitter install-hooks: ${m}`);
-const MARK = "# claudes-babysitter pre-commit gate";
-const AFTER_MARK = "# claudes-babysitter after-merge re-check";
 
 try {
   if (process.env.CI && !args.includes("--force")) { say("CI: skipped (the pipeline runs `babysitter audit --diff`)"); process.exit(0); }
@@ -34,37 +40,38 @@ try {
 
   // husky (core.hooksPath = .husky/_ in v9, .husky in v4–8): its stubs run .husky/<name>, so the babysitter lines go
   // there, appended once (a husky stub is regenerated on every install and must not be edited)
+  // where the gate may live, searched in this order by the generated hooks at run time
+  const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+  const own = relative(real(top), real(TOOL));
+  const dirs = gateDirs(own && !own.startsWith("..") && !isAbsolute(own) ? own.split(sep).join("/") : null);
   const husky = huskyScriptsDir(top, hooksDir);
   if (husky) {
-    const lines = {
-      "pre-commit": `${MARK} (bypass deliberately: git commit --no-verify)\nif [ -f node_modules/claudes-babysitter/bin/hook-pre-commit.mjs ]; then node node_modules/claudes-babysitter/bin/hook-pre-commit.mjs "$@" || exit 1; fi`,
-      "post-merge": `${AFTER_MARK}\nif [ -f node_modules/claudes-babysitter/bin/after-merge.mjs ]; then node node_modules/claudes-babysitter/bin/after-merge.mjs || true; fi`,
-      "post-rewrite": `${AFTER_MARK}\nif [ -f node_modules/claudes-babysitter/bin/after-merge.mjs ]; then node node_modules/claudes-babysitter/bin/after-merge.mjs || true; fi`,
-    };
-    for (const [name, block] of Object.entries(lines)) {
-      const added = appendHookBlock(join(husky, name), block, /claudes-babysitter|hook-pre-commit\.mjs|after-merge\.mjs/);
-      say(added ? `added the babysitter line to ${join(husky, name)} (husky)` : `${join(husky, name)} already runs it (husky)`);
+    for (const [name, block] of Object.entries(huskyBlocks(dirs))) {
+      const file = join(husky, name);
+      // our own block from an older version (node_modules only) is replaced in place, once
+      if (upgradeHookBlock(file, block)) { say(`updated the babysitter line in ${file} (husky)`); continue; }
+      const added = appendHookBlock(file, block, /claudes-babysitter|hook-pre-commit\.mjs|after-merge\.mjs/);
+      say(added ? `added the babysitter line to ${file} (husky)` : `${file} already runs it (husky)`);
     }
     process.exit(0);
   }
 
-  // the gate runs the copy in the project's node_modules (follows `npm update`); if it is gone, it says so and lets the commit through — CI is the hard gate
-  const body = `#!/bin/sh
-${MARK} — installed by \`babysitter install-hooks\` (package.json "prepare"). Bypass deliberately: git commit --no-verify
-[ -x "$(dirname "$0")/pre-commit.local" ] && { "$(dirname "$0")/pre-commit.local" "$@" || exit $?; }
-GATE="$(git rev-parse --show-toplevel)/node_modules/claudes-babysitter/bin/hook-pre-commit.mjs"
-if [ ! -f "$GATE" ]; then echo "Claude's Babysitter is not installed (run npm install) — commit not checked locally; CI will check it." >&2; exit 0; fi
-exec node "$GATE" "$@"
-`;
+  // the gate runs the first copy found (node_modules, then the vendored one); if neither is there, it says so and lets
+  // the commit through — CI is the hard gate
+  const body = preCommitBody(dirs);
   if (existsSync(hook)) {
     const cur = readFileSync(hook, "utf8");
     if (cur === body) say("already installed");
     else {
-      if (!cur.includes(MARK) && !/claudes-babysitter|hook-pre-commit\.mjs/.test(cur)) {
-        if (custom) { warn(`${hook} belongs to another tool (core.hooksPath=${custom}). Add this line to it: node node_modules/claudes-babysitter/bin/hook-pre-commit.mjs`); }
-        else { renameSync(hook, join(hooksDir, "pre-commit.local")); say("existing pre-commit kept as pre-commit.local"); } // kept, and run first
+      // a hook that is not ours is kept and run first — also a hand-written one that runs the gate itself (the vendored
+      // products' workaround): our hook then runs it instead of the gate, so the gate runs once
+      const foreign = !cur.includes(MARK);
+      if (foreign && custom && !runsOurGate(cur)) warn(`${hook} belongs to another tool (core.hooksPath=${custom}). Add this line to it: node node_modules/claudes-babysitter/bin/hook-pre-commit.mjs (or tools/claudes-babysitter/bin/hook-pre-commit.mjs when vendored)`);
+      else if (foreign && custom) say(`${hook} already runs the gate (core.hooksPath=${custom}): left as it is`);
+      else {
+        if (foreign) { renameSync(hook, join(hooksDir, "pre-commit.local")); say("existing pre-commit kept as pre-commit.local"); } // kept, and run first
+        mkdirSync(hooksDir, { recursive: true }); writeFileSync(hook, body); chmodSync(hook, 0o755); say(`installed ${hook}`);
       }
-      if (!custom || cur.includes(MARK) || /claudes-babysitter|hook-pre-commit\.mjs/.test(cur)) { mkdirSync(hooksDir, { recursive: true }); writeFileSync(hook, body); chmodSync(hook, 0o755); say(`installed ${hook}`); }
     }
   } else {
     mkdirSync(hooksDir, { recursive: true });
@@ -76,17 +83,11 @@ exec node "$GATE" "$@"
   // Never blocks git (a post-merge hook cannot undo the merge) and never fails.
   for (const name of ["post-merge", "post-rewrite"]) {
     const file = join(hooksDir, name);
-    const after = `#!/bin/sh
-${AFTER_MARK} — installed by \`babysitter install-hooks\`. Re-checks what a merge / rebase brought in.
-[ -x "$(dirname "$0")/${name}.local" ] && "$(dirname "$0")/${name}.local" "$@"
-GATE="$(git rev-parse --show-toplevel)/node_modules/claudes-babysitter/bin/after-merge.mjs"
-[ -f "$GATE" ] && node "$GATE" || true
-exit 0
-`;
+    const after = afterBody(name, dirs);
     const cur = existsSync(file) ? readFileSync(file, "utf8") : "";
     if (cur === after) continue;
     if (cur && !cur.includes(AFTER_MARK)) {
-      if (custom) { warn(`${file} belongs to another tool — add: node node_modules/claudes-babysitter/bin/after-merge.mjs || true`); continue; }
+      if (custom) { if (!/after-merge\.mjs/.test(cur)) warn(`${file} belongs to another tool — add: node node_modules/claudes-babysitter/bin/after-merge.mjs || true`); continue; }
       renameSync(file, join(hooksDir, `${name}.local`));
     }
     writeFileSync(file, after);

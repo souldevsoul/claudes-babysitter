@@ -66,7 +66,7 @@ try {
     "N4 duplicate header links": /\/ › N4/, "F0 footer on /login": /\/login › F0/, "D3 duplicate image": /\/ › D3/, "L1 ragged grid": /\/ › L1/,
     "1.18 palette": /\/ › 1\.18/, "1.19 number spinners": /\/ › 1\.19/, "P1/P2 policy layout": /\/terms › P1/, "P3 unlinked page name": /\/terms › P3/,
     "1.17 shape": /site-wide › 1\.17/, "F1–F5 footer": /site-wide › F1/, "C1 cookie choice": /site-wide › C1/, "C2 analytics claim": /site-wide › C2/,
-    "D1 dead link": /site-wide › D1/, "M1 currency": /site-wide › M1/, "D2 /gdpr": /site-wide › D2/, "A1/A3/A6 auth pages": /site-wide › A1/,
+    "D1 dead link": /site-wide › D1/, "E1 console error (/)": /\/ › E1/, "M1 currency": /site-wide › M1/, "D2 /gdpr": /site-wide › D2/, "A1/A3/A6 auth pages": /site-wide › A1/,
   };
   for (const [name, re] of Object.entries(expectFail)) {
     if (!failed(re)) { failures++; console.error(`✗ bad site should fail ${name}: ${b.results.filter((t) => re.test(t.title)).map((t) => t.status).join(",") || "test not found"}`); }

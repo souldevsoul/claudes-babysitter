@@ -82,6 +82,22 @@ for (const route of ROUTES) {
         });
         test("6.9 a focused field shows one ring (the frame's, not the inner input's) [P09]", async ({ page }) => { await open(page, r); hard(await boxes.innerFocusRing(page)); });
         test("1.22 sibling cards have the same parts [P27]", async ({ page }) => { await open(page, r); soft(await boxes.siblingParts(page), "a card lacks a part its row has"); });
+        // 5.9.0 — tester misses (HOLDLINE, VETTED, WALKTHRU, SHORTLIST, 2026-12)
+        test("2.14 a picture or mockup is not cut by the card it sits in [P16]", async ({ page }) => { await open(page, r); soft(await boxes.visualClipped(page), "a picture cut by a box that clips"); });
+        test("2.25 every control has a 40×40 hit area on a phone [P57 WCAG 2.5.8]", async ({ page }, info) => {
+            test.skip((info.project.use.viewport?.width ?? 1440) > 430, scope("2.25", "phone widths (390 / 360)"));
+            await open(page, r);
+            const lay = cfg.layout || {};
+            const t = await boxes.tapTargets(page, { min: Number(lay.minTapTarget ?? 40), hardBelow: Number(lay.hardTapTarget ?? 32) });
+            soft(t.soft, "tap targets under the minimum");
+            hard(t.hard);
+        });
+        test("1.23 a CTA is not stretched across its column while its siblings hug their label [P27]", async ({ page }, info) => {
+            test.skip((info.project.use.viewport?.width ?? 1440) < 1024, scope("1.23", "desktop widths (a full-width CTA on a phone is the pattern)"));
+            await open(page, r);
+            hard(await boxes.stretchedButton(page));
+        });
+        test("2.26 a floating banner or toast bar sits in the middle [P16]", async ({ page }) => { await open(page, r); hard(await boxes.floatingOffCentre(page)); });
         test("1.1 no native select/date/file/checkbox/radio [P01 P03 P50]", async ({ page }) => { await open(page, r); hard(await c.nativeControls(page)); });
         test("6.4 text ≥12px, legible weight, contrast ≥4.5:1 (3:1 large) [P11 P34]", async ({ page }) => {
             await open(page, r);

@@ -167,3 +167,12 @@ Static (`babysitter content`) and rendered (content.spec, and `measure()` in eve
 
 Fixed in 5.5.0: the site-wide CT19 / CT20 / CT7 findings were reported only when CT21 or CT22 was on (a comment had
 swallowed a closing brace in content.spec).
+
+## 5.9.0 — tester misses (HOLDLINE, VETTED, WALKTHRU, SHORTLIST, 6–8 Dec 2026)
+
+| ID | What | Cards |
+|---|---|---|
+| CT6 | (static) date-like string props are copy: `updated`, `lastUpdated`, `updatedAt`, `lastModified`, `date`, `effectiveDate`, `effective`, `effectiveFrom`, `publishedAt`, `published`, `publishDate`, `modified`, `revised` — `<LegalPage updated="1 December 2026">` is held to `content.dateFormat` like text. Only a value that holds a date counts; an ISO value (`date="2026-12-01"`) is a machine date a formatter prints its own way | WALKTHRU |
+| CT21 | (a) a sign-in / sign-up CTA in the header or the footer is a name for the door: generic CTA labels ("Start free", "Get started", "Try it free", "Join now") are no longer dropped when they sit in the nav / footer and open an auth page, so header "Start free" and footer "Create your account" → /signup are two names. In the body they are still calls to action | HOLDLINE, VETTED |
+
+Fixtures: `test/misses-590-d1.test.mjs`.

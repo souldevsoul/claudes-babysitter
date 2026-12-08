@@ -189,10 +189,19 @@ tester.run("no-scroll-rail", R["no-scroll-rail"], {
 
 
 tester.run("no-emoji", R["no-emoji"], {
-  valid: ["<p>Ready © 2026</p>", "<p><CheckIcon /> Done</p>"],
+  valid: ["<p>Ready © 2026</p>", "<p><CheckIcon /> Done</p>",
+    // 5.9.0 look-alikes: arrows in text, currency, math, punctuation, ornamental quotes stay allowed
+    "<p>Next → step ← back ↔ both</p>", "<p>£49 · €15 – ¥100 — $5</p>", "<p>2 × 3 ÷ 4 ± 1 ≤ 5 ∑</p>", "<p>“Quote” ‘a’ … • ❝Great❞ ①</p>"],
   invalid: [
     { code: "<p>🚀 Launch</p>", ...err("emoji") },
     { code: '<Button title="✅ ok" />', ...err("emoji") },
+    // 5.9.0 (WALKTHRU): dingbats used as icons
+    { code: "<button>❚❚ Pause</button>", ...err("emoji") },
+    { code: "<li>✓ Included</li>", ...err("emoji") },
+    { code: "<span>✦ New</span>", ...err("emoji") },
+    { code: "<a>Start ➜</a>", ...err("emoji") },
+    { code: "<p>★★★★☆</p>", ...err("emoji") },
+    { code: '<Button aria-label="☰ Menu" />', ...err("emoji") },
   ],
 });
 
