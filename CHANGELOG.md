@@ -2,6 +2,15 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 5.8.2 — a policy written as data is read (2026-12-08)
+
+- A Terms page that hands its sections to a layout component — `<LegalPage sections={[{ heading: "Pro checks", body: <><p>…</p></> }]} />` — gave the copy checks 10 of its 19 headings and none of its paragraphs. The JSX text reader never looked inside attribute values, so every paragraph of every such policy was missing, and CT23 said "the copy promises insurance but no policy describes it" ten times on a site whose Terms say whose cover it is. Every rule that reads policy text (CT20 conflicting facts, refused countries, CT23) was blind to these pages, so it missed real conflicts as well. JSX in a prop (an object, an array, a function that returns it) is now read like any other: one segment per block, at its own line, each `{value}` a `{x}`, entities decoded, legal by the file's route as before.
+- A fragment no element holds (`body: <>Do not …</>`, a returned `<>…</>`) and an inline element reached on its own (`{saved && <span>Saved</span>}`) are read too; their text had no parent block and was dropped.
+- A section heading in such an object (`heading` / `title` beside a JSX body) is copy however short: "Liability", "Fair use", "Pro checks" were dropped for having fewer than three words.
+- `intro`, `lead`, `subheading` and `summary` props are read like `subtitle`, and a template in a text prop (``intro={`… run by ${COMPANY.name}.`}``) reads as prose with `{x}` for the value instead of being skipped.
+- `<code>name</code>` inside a sentence stands for a value (`{x}`), not a line break: "`<code>a</code>`: keeps you signed in" read as "a : keeps …" and CT8 called it a space before a colon.
+- Test `test/fixes-582.test.mjs` (`npm run test:582`, no browser): the section paragraphs, headings and intro of a Terms page written as data are read once each at their lines; CT23 is quiet when that paragraph describes insurance and fires when it does not.
+
 ## 5.8.1 — no browser outlives its run (2026-11-16)
 
 - A run that was killed outright (the 15 s SIGKILL fallback, a wrapper's SIGKILL, a closed terminal) left its headless Chromes running under launchd, about 700 MB each. They piled up across runs: on a 17 GB Mac four of them plus a live run pushed swap to 15 GB and filled the disk. `babysitter e2e` and `babysitter test` now close such orphans before a run starts and after it ends, including when the run is stopped by a signal (`lib/reap.js`). An orphan is a headless Chrome with launchd as parent and a Playwright temporary profile, so the user's own Chrome, the Playwright MCP browser and another run that is still going are never touched. `BABYSITTER_NO_REAP=1` turns the sweep off.
