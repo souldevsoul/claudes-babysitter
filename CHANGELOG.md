@@ -2,6 +2,54 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 5.10.0 — what Nastya reported across five products (2026-12-09)
+
+Tester Nastya on HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU and SHORTLIST: "the same feature is named differently on
+different pages; the same for buttons; some pages are missing; flows are not thought through — no Back between steps, no
+page listing all of a user's works; the header and burger logic is wrong, on mobile things jump; the header and footer
+list pages in a different order; the specialist signup has no checkbox agreeing to the specialist terms." 5.9.0 compared
+labels header against footer only (3.7, CT21), had no notion of a required page, of a wizard's Back, of a user's list or
+of the burger's behaviour. Each report is now a check — decisions in `lib/nav-flows.js`, the in-page half in
+`playwright/checks/nav-flows.js`, run by `playwright/acceptance.spec.js`, documented in `docs/acceptance.md` (5.10.0).
+All hard; each can be switched off in `acceptance.skip`.
+
+**New checks**
+- **N7** one page, one name, everywhere: every link to the same destination carries one label on every page, for every
+  audience — header, nav, footer, sidebar, account menu, CTAs and links in the body, dashboards. `acceptance.naming.allow`.
+- **N8** one word per thing: two members of a synonym set on the site's controls or headings — Sign in / Log in;
+  Sign up / Create account / Register / Get started / Start free / Join (when they open the sign-up); Sign out / Log out;
+  Settings / Account / Preferences; Wallet / Balance / Credits; Jobs / Requests; Specialist / Pro / Expert /
+  Professional / Freelancer. `acceptance.naming.synonymAllow`, `naming.synonyms` adds sets.
+- **N9** one action, one button label: one endpoint (form action, `formaction`, a Next.js server action, `data-action`)
+  under one label; one wording per family — save, cancel, top up, next step, previous step. `acceptance.naming.actionAllow`.
+- **N10** required pages: About, Support, Contact exist (200, not a redirect home) and are in every footer
+  (`acceptance.requiredPages`); Pricing, Product, Careers are in every footer when the site has them
+  (`acceptance.footerPages`).
+- **N11** the pages both the header and the footer link to come in the same order in both.
+- **N12** the burger at every phone width, signed in and out: opens; closes by its button / ×, Escape and a link; the
+  page does not scroll behind it; nothing moves when it opens, everything (scroll position included) is back when it
+  closes; it does not run past the screen; it lists the desktop header's items in the desktop order, under the same words.
+- **FL1** a wizard (a step indicator: "Step 2 of 4", `aria-current="step"`, a marked step list) has a visible Back on
+  every step after the first, and Back keeps what was entered. Every route, every viewport; requests other than GET
+  aborted, final presses never made.
+- **FL2** what a signed-in user creates (`/x/new`, `/post-a-x`, a create form) has a list page, reachable from the
+  signed-in navigation. `acceptance.collections`.
+- **A11** when the site has specialist / pro terms, the specialist sign-up has a checkbox linking them, unticked by
+  default, and the filled form does not go through without it (requests aborted and recorded, nothing is created).
+
+**Breaking.** These checks are new and hard, so a product that passed 5.9.0 can fail 5.10.0. Read-only, signed out, on
+the five live sites (9 Dec 2026): N7 on every product (sign-up CTAs with many names — "Start free" / "Create an account"
+/ "Check it first" on VETTED, "Start with Career change" … on SHORTLIST; "Every price and pack" → /pricing; "Open the
+FAQ" → /faq; "Top up" → /wallet), N8 sign up on VETTED and SHORTLIST (Start free / Create account) and the role on
+QUOTEFIELD (pros / Specialist), N11 on HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU (Sign in and the sign-up CTA in the other
+order in the footer), FL2 on HOLDLINE (/problems/new) and WALKTHRU (/homes/new) unless the signed-in navigation names
+them. N10 was clean on the live sites. N9, N12, FL1, A11 and the signed-in half were not run against production. Fix
+the product, or record the owner's decision in `acceptance.naming`, `requiredPages`, `footerPages`, `collections` or
+`acceptance.skip` with a reason.
+
+Tests: `test/misses-5100-a.test.mjs`, `test/misses-5100-b.test.mjs` (`npm run test:5100`; `NO_BROWSER=1` runs the pure
+parts), fixtures `test/fixtures/nav-flows/` (burger, wizard, specialist sign-up — each with its good and bad variants).
+
 ## 5.9.0 — what the testers caught and the tool did not (2026-12-08)
 
 70 tester cards from HOLDLINE, VETTED, WALKTHRU and SHORTLIST (Nexus, 6–8 Dec 2026) were mapped against 5.8.1. Every

@@ -14,8 +14,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { scope, config, setup, decision } from "./skip.js";
 import { siteMoneyModel, m2Decision } from "../lib/money-model.js";
 import { authPathsToCheck, authLinks, isAuthPath, stayed } from "../lib/auth-pages.js";
+import * as nf from "./checks/nav-flows.js";
+import * as NF from "../lib/nav-flows.js";
+import { roleAuthConfig } from "../lib/role-auth.js";
 const cfg = loadConfig();
 const acc = a.acceptanceConfig(cfg);
+// 5.10.0: naming, required pages, collections, specialist consent (acceptance.naming / requiredPages / footerPages …)
+const nfc = NF.navFlowsConfig(cfg);
 const ROUTES = loadRoutes(cfg);
 const PUBLIC = ROUTES.filter((r) => !r.auth);
 const AUTH = ROUTES.filter((r) => r.auth);
@@ -64,7 +69,8 @@ for (const route of ROUTES) {
             test.use({ storageState: storageFor(route.role) });
         const r = route.path;
         // N6 is a layout check (a label that fits at 390 can be cut at 360 or 768): it runs at every viewport
-        test.beforeEach(({}, info) => { if (!/^N6 /.test(info.title))
+        // 5.10.0: FL1 (a wizard's Back) and N12 (the burger at every phone width) run at every viewport too
+        test.beforeEach(({}, info) => { if (!/^(N6|FL1|N12) /.test(info.title))
             twoWidths(); });
         test("ST1/ST2 stage: no test entity on a live site; in testing every test entity is marked as one [stage]", async ({ page }) => {
             test.skip(!STAGE, setup("ST1/ST2", "stage unknown: set babysitter.config.json → stage (live | test), or run prepare with NEXUS_URL / NEXUS_API_KEY"));
@@ -131,6 +137,33 @@ for (const route of ROUTES) {
             test.skip(!on("N6"), why("N6"));
             await open(page, r);
             hard(await a.clippedControls(page));
+        });
+        // 5.10.0 (Nastya, Dec 2026: "no Back between steps"): a wizard's every step after the first has a visible
+        // Back, and Back keeps what was entered. Every viewport: a Back hidden at one width is gone at that width.
+        test("FL1 every step of a wizard after the first has a visible Back that keeps the entries [tester, Dec 2026]", async ({ page }) => {
+            test.skip(!on("FL1"), why("FL1"));
+            await open(page, r);
+            const res = await nf.wizardBack(page, { route: r, allowPost: cfg.states?.allowPost || [], maxSteps: Number(cfg.states?.maxSteps ?? 6) });
+            test.skip(!res.applicable, scope("FL1", "no step indicator on this page"));
+            hard(res.hard);
+        });
+        // 5.10.0 (Nastya, Dec 2026: "header and burger logic wrong, on mobile things jump"): the burger at every phone
+        // width, signed in and out — opens, closes (its button, Escape, a link), locks the page, nothing jumps, no
+        // sideways scroll, the desktop header's items in the desktop order
+        test("N12 the burger opens and closes (button, Escape, link), locks the page, nothing jumps, lists the header's items in order [tester, Dec 2026]", async ({ page }) => {
+            test.skip(!on("N12"), why("N12"));
+            const vp = page.viewportSize() || { width: 1440, height: 900 };
+            test.skip(vp.width >= 768, scope("N12", "phone widths only (the burger)"));
+            test.setTimeout(150_000);
+            // the desktop header's items first, read at 1440
+            await page.setViewportSize({ width: 1440, height: 900 });
+            await open(page, r);
+            const desktop = await nf.desktopHeaderItems(page).catch(() => null);
+            await page.setViewportSize(vp);
+            await open(page, r);
+            const res = await nf.burgerBehaviour(page, { desktop, route: r });
+            test.skip(!res.applicable, scope("N12", "no burger at this width (the header shows its links; 3.5 covers a header with no way to them)"));
+            hard(res.hard);
         });
         test("F0 every page — sign-in and dashboard included — has the site footer [BQA 6/10]", async ({ page }) => {
             test.skip(!on("F0"), why("F0"));
@@ -354,6 +387,139 @@ test.describe("acceptance site-wide", () => {
             out.push({ what: `cookie choices offer ${[cats.analytics && "Analytics", cats.marketing && "Marketing"].filter(Boolean).join(" + ")}, but no analytics/marketing script loads even after "Accept all" — remove the category from the banner and the policy [C2, BQA 7]`, where: "cookie banner" });
         hard(out);
         await ctx.close();
+    });
+    // 5.10.0 (Nastya, Dec 2026, HOLDLINE / QUOTEFIELD / VETTED / WALKTHRU / SHORTLIST): "the same feature is named
+    // differently on different pages, the same for buttons; some pages are missing; there is no page listing all of a
+    // user's works; header and footer list pages in different order". Every route, signed out and signed in (each role).
+    test("N7/N8/N9/N10/N11/FL2 one name per page and per action, one word per thing, the required pages, header and footer in one order, a list of what users create [tester, Dec 2026]", async ({ browser, request }) => {
+        const ids = ["N7", "N8", "N9", "N10", "N11", "FL2"].filter(on);
+        test.skip(!ids.length, why("N7"));
+        const visits = [
+            ...PUBLIC.map((r) => ({ path: r.path, auth: false, audience: "public" })),
+            ...(SIGNED_IN ? PUBLIC.map((r) => ({ path: r.path, auth: true, audience: "user" })) : []),
+            ...AUTH.filter((r) => existsSync(storageFor(r.role))).map((r) => ({ path: r.path, auth: true, role: r.role, audience: r.role || "user" })),
+        ].filter((v) => !/\[/.test(v.path));
+        test.setTimeout(120_000 + visits.length * 15_000);
+        const controls = [], items = [], pages = [], footers = [], forms = [], nav = [], orders = new Map();
+        for (const v of visits) {
+            const ctx = await ctxFor(browser, v.auth, v.role);
+            const page = await ctx.newPage();
+            await open(page, v.path);
+            // a page that sent this visitor to sign-in (or home) is not this page for this audience: it is read where it landed
+            const landed = (() => { try { return new URL(page.url()).pathname.replace(/\/+$/, "") || "/"; } catch { return v.path; } })();
+            const moved = landed !== (v.path.split(/[?#]/)[0].replace(/\/+$/, "") || "/") && (isAuthPath(landed, acc) || landed === "/");
+            const got = moved ? null : await nf.collectControls(page).catch(() => null);
+            await ctx.close();
+            if (moved) { test.info().annotations.push({ type: "not tested", description: `N7–N11: ${v.path} (${v.audience}) redirected to ${landed}` }); continue; }
+            if (!got) { test.info().annotations.push({ type: "not tested", description: `N7: ${v.path} (${v.audience}) could not be read` }); continue; }
+            const tag = (x) => ({ ...x, route: v.path, audience: v.audience });
+            controls.push(...got.controls.map(tag));
+            items.push(...got.controls.map(tag), ...got.headings.map(tag));
+            pages.push({ route: v.path, h1: got.h1 });
+            forms.push(...got.forms.map(tag));
+            // sign-in / sign-up carry a minimal footer (A6, FM8): the required pages are asked of the site's own footer
+            if (got.footer && !isAuthPath(v.path, acc)) footers.push({ route: v.path, audience: v.audience, links: got.footer });
+            if (v.auth) {
+                nav.push(...got.nav);
+                // the dashboard's own links are signed-in navigation too
+                if (/^\/(dashboard|account|app|me|home|overview)(\/|$)/.test(v.path)) nav.push(...got.controls.filter((x) => x.dest).map((x) => ({ dest: x.dest, label: x.label })));
+            }
+            if (got.header && got.footer) {
+                const o = NF.orderDrift(got.header, got.footer);
+                if (o) (orders.get(o.key) || orders.set(o.key, { ...o, at: [] }).get(o.key)).at.push(`${v.path}${v.auth ? " (signed in)" : ""}`);
+            }
+        }
+        const out = [];
+        if (on("N7")) out.push(...NF.destinationLabels(controls, { pages, conf: nfc }));
+        if (on("N8")) out.push(...NF.synonymDrift(items, { conf: nfc }));
+        if (on("N9")) out.push(...NF.actionLabels(controls, { conf: nfc }));
+        if (on("N11")) for (const o of orders.values()) out.push({ id: "N11", what: o.what, where: `${o.at.slice(0, 4).join(", ")}${o.at.length > 4 ? ` and ${o.at.length - 4} more` : ""}` });
+        // N10: every page the plan names is asked for once, signed out (a public page)
+        const probe = async (req, path) => {
+            const res = await req.get(path, { maxRedirects: 0, failOnStatusCode: false }).catch(() => null);
+            if (!res) return null;
+            const st = res.status();
+            if (st >= 300 && st < 400) {
+                const loc = res.headers()["location"] || "";
+                let to = "/";
+                try { to = new URL(loc, "http://x" + path).pathname.replace(/\/+$/, "") || "/"; } catch { }
+                const fin = await req.get(to, { maxRedirects: 5, failOnStatusCode: false }).catch(() => null);
+                return { status: fin ? fin.status() : 0, location: to };
+            }
+            return { status: st, location: null };
+        };
+        if (on("N10")) {
+            const plan = NF.requiredPagesPlan({ footers: footers.filter((f) => f.audience === "public"), routes: ROUTES, conf: nfc });
+            const probes = {};
+            for (const p of new Set(plan.flatMap((x) => x.probe))) probes[p] = await probe(request, p);
+            out.push(...NF.requiredPagesFindings(plan, probes));
+        }
+        if (on("FL2")) {
+            const plan = NF.collectionsPlan({ routes: ROUTES, forms, conf: nfc });
+            const existing = new Set(ROUTES.map((r) => r.path));
+            if (plan.length) {
+                const ctx = SIGNED_IN ? await ctxFor(browser, true) : null;
+                const req = ctx ? ctx.request : request;
+                for (const it of plan) for (const p of it.candidates) {
+                    if (existing.has(p)) continue;
+                    const r = await probe(req, p);
+                    // a list behind sign-in answers 200 to a signed-in request; a redirect to sign-in or home is no list
+                    if (r && r.status === 200 && (!r.location || (!isAuthPath(r.location, acc) && r.location !== "/"))) existing.add(r.location || p);
+                }
+                if (ctx) await ctx.close();
+                if (!SIGNED_IN) test.info().annotations.push({ type: "not tested", description: "FL2: no signed-in storage — whether the signed-in navigation links each list was not checked (run prepare with LOGIN_EMAIL / LOGIN_PASSWORD)" });
+            }
+            out.push(...NF.collectionsFindings(plan, { existing, nav: SIGNED_IN ? nav : null }));
+        }
+        hard(out.filter((o) => on(o.id)).map(({ id, what, where }) => ({ id, what, where })));
+    });
+    // 5.10.0 (Nastya, Dec 2026): "the specialist sign-up has no checkbox agreeing to the specialist terms"
+    test("A11 the specialist sign-up asks for consent to the specialist terms: a required, unticked checkbox [tester, Dec 2026]", async ({ browser }) => {
+        test.skip(!on("A11"), why("A11"));
+        const ra = roleAuthConfig(cfg);
+        const read = async (path) => { const ctx = await ctxFor(browser, false); const page = await ctx.newPage(); await open(page, path); const got = await nf.collectControls(page).catch(() => null); await ctx.close(); return got; };
+        const home = await read(PUBLIC[0]?.path || "/");
+        const links = (home?.controls || []).filter((x) => x.dest).concat(home?.nav || []);
+        const signUp = acc.auth.signUp;
+        if (signUp) { const s = await read(signUp); links.push(...(s?.controls || []).filter((x) => x.dest)); }
+        const terms = NF.specialistTerms({ links, routes: PUBLIC, roleWords: ra.roleWords, conf: nfc });
+        test.skip(!terms.length, decision("A11", "no specialist / pro terms on the site (no route or link names a role and its terms; acceptance.specialistTerms names them)"));
+        const cands = NF.specialistSignupCandidates({ routes: PUBLIC, links, roleWords: ra.roleWords, entryRe: ra.entryRe, roleAuthRoutes: ra.routes, conf: nfc });
+        test.setTimeout(60_000 + (cands.length + 2) * 40_000);
+        const out = [], tried = [];
+        let checked = 0;
+        const consent = async (path, pick = false) => {
+            const ctx = await ctxFor(browser, false);
+            const page = await ctx.newPage();
+            await open(page, path);
+            let picked = null;
+            if (pick) { picked = await nf.pickRoleOption(page, ra.roleWords); if (!picked) { await ctx.close(); return null; } }
+            const res = await nf.specialistConsent(page, { terms, route: `${path}${picked ? ` ("${picked}" chosen)` : ""}` });
+            // a landing page with no form: one hop to the form its own role door opens
+            let next = [];
+            if (!res.applicable) next = ((await nf.collectControls(page).catch(() => null))?.controls || []).filter((x) => x.dest && (ra.entryRe.test(x.label) || /sign-?up|register|apply|join/i.test(x.dest))).map((x) => x.dest.split("#")[0]);
+            await ctx.close();
+            return { res, next };
+        };
+        const seen = new Set();
+        const queue = cands.map((p) => [p, 0]);
+        while (queue.length) {
+            const [p, depth] = queue.shift();
+            if (seen.has(p)) continue;
+            seen.add(p);
+            tried.push(p);
+            const r = await consent(p);
+            if (!r) continue;
+            if (r.res.applicable) { checked++; out.push(...r.res.hard); }
+            else if (depth === 0) for (const n of r.next.slice(0, 3)) queue.push([n, 1]);
+        }
+        // the customer sign-up with a "who are you?" choice
+        if (signUp && !seen.has(signUp)) {
+            const r = await consent(signUp, true);
+            if (r?.res.applicable) { checked++; out.push(...r.res.hard); }
+        }
+        test.skip(!checked, decision("A11", `the site has specialist terms (${terms.map((t) => t.dest).join(", ")}) but no specialist sign-up form was found${tried.length ? ` (tried ${tried.slice(0, 5).join(", ")})` : ""} — acceptance.specialistSignup names it`));
+        hard(out);
     });
     test("D1 no dead internal links [BQA 2]", async ({ browser, request }) => {
         test.skip(!on("D1"), why("D1"));

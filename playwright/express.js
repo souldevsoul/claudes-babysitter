@@ -48,7 +48,7 @@ const FIRST = [/^2\.13 CLS/, /^3\.8 page loads scrolled to top/, /^modal open on
 const ACTS = [
   /^1\.4 button label stays readable on hover/, /^1\.18 tick boxes/, /^1\.2\/5\.2 /, /^6\.12 /, /^3\.5 the open mobile menu/, /^1\.9 keyboard focus/,
   /^6\.9 a focused field/, /^4\.6 cookie settings/, /^4\.8 /, /^6\.10 /, /^H1 /, /^H2 /, /^2\.5 no word broken/, /^1\.6 /, /^1\.2 dropdowns/, /^money:/,
-  /^3\.6 /, /^2\.10 one menu/, /^FM\d/, /^states/, /^3\.8 in-app/, /^4\.5\/J1\/D4/, /^J2 /, /^i18n /, /^CT11/, /^M2 /, /^3\.5 the current nav item/,
+  /^3\.6 /, /^2\.10 one menu/, /^FM\d/, /^FL1 /, /^N12 /, /^states/, /^3\.8 in-app/, /^4\.5\/J1\/D4/, /^J2 /, /^i18n /, /^CT11/, /^M2 /, /^3\.5 the current nav item/,
 ];
 // never cached: sampled over time (motion, layout shift), or measured against something outside the page (DNS, other
 // pages, sign-in) — besides what a run sees at runtime (network during the check, another page, another context)
