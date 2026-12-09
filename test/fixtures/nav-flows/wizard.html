@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Post a job</title>
+<!-- FL1 (5.10.0, Nastya, Dec 2026: "flows not thought through — no Back between steps"). A three-step brief with a
+     "Step n of 3" indicator. Variants in the query string:
+       ?good    every step after the first has "← Back"; Back shows the previous step with what was typed
+       ?noback  step 2 has no Back (step 3 has one)
+       ?lose    Back re-renders the previous step empty
+       ?list    no "Step n of 3" text: an <ol> of steps with aria-current="step" on the current one; Back everywhere
+       ?exit    step 2 offers only "Back to dashboard" (it leaves the flow, it is not Back) -->
+<style>
+  body { margin: 0; font: 16px/1.5 Arial, sans-serif; } main { padding: 24px; max-width: 520px; }
+  label { display: block; margin: 12px 0; } input, textarea { display: block; width: 100%; height: 40px; }
+  .row { display: flex; gap: 12px; margin-top: 16px; } button, .btn { height: 44px; padding: 0 16px; }
+  ol { display: flex; gap: 12px; list-style: none; padding: 0; } li[aria-current=step] { font-weight: 700; }
+</style></head>
+<body><header><a href="/">Acme</a></header>
+<main><h1>Post a job</h1><div id="steps"></div><form id="f" novalidate onsubmit="event.preventDefault()"><div id="s"></div></form></main>
+<footer><a href="/terms">Terms</a></footer>
+<script>
+  const V = location.search.slice(1) || "good";
+  let n = 1;
+  const data = {};
+  const keep = () => { for (const el of document.querySelectorAll("#s input, #s textarea")) data[el.name] = el.value; };
+  const val = (k) => (V === "lose" ? "" : (data[k] || "").replace(/"/g, "&quot;"));
+  const back = (k) => (V === "noback" && k === 2) ? "" : (V === "exit" && k === 2) ? '<a class="btn" href="/dashboard">Back to dashboard</a>' : '<button type="button" id="back">← Back</button>';
+  function render() {
+    document.getElementById("steps").innerHTML = V === "list" ? `<ol aria-label="Steps">${[1, 2, 3].map((k) => `<li${k === n ? ' aria-current="step"' : ""}>${["What", "Where", "Review"][k - 1]}</li>`).join("")}</ol>` : `<p>Step ${n} of 3</p>`;
+    const s = document.getElementById("s");
+    if (n === 1) s.innerHTML = `<h2>What do you need?</h2><label>Title <input name="title" required value="${val("title")}"></label><label>Details <textarea name="details" required>${val("details")}</textarea></label><div class="row"><button type="submit" id="next">Next</button></div>`;
+    else if (n === 2) s.innerHTML = `<h2>Where?</h2><label>Postcode <input name="postcode" required value="${val("postcode")}"></label><div class="row">${back(2)}<button type="submit" id="next">Next</button></div>`;
+    else s.innerHTML = `<h2>Review</h2><p>Check the brief.</p><div class="row">${back(3)}<button type="button">Post job</button></div>`;
+    const nx = document.getElementById("next");
+    if (nx) nx.onclick = (e) => { e.preventDefault(); keep(); for (const el of document.querySelectorAll("#s [required]")) if (!el.value) return; n++; render(); };
+    const bk = document.getElementById("back");
+    if (bk) bk.onclick = () => { keep(); n--; render(); };
+  }
+  render();
+</script></body></html>

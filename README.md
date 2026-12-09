@@ -76,6 +76,18 @@ Or install it as a dev dependency: `npm i -D github:souldevsoul/claudes-babysitt
 | `docs/` | The guidelines the rules enforce |
 | `test/`, `fixtures/` | `npm test`: RuleTester, Stylelint fixtures, end-to-end cases |
 
+## What changed in 5.10.0 (what Nastya reported across five products)
+
+Nine new hard checks from tester Nastya's reports on HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU and SHORTLIST: N7 one label
+per destination on every page and for every audience (not only header vs footer), N8 one word per synonym set (Sign in /
+Log in, Get started / Create account / Sign up, Settings / Account, Wallet / Balance / Credits, Jobs / Requests,
+Specialist / Pro / Expert), N9 one label per action (same endpoint, or one family: save, cancel, top up, next, back), N10
+About / Support / Contact exist and are in the footer, N11 header and footer in one order, N12 the burger at every phone
+width (opens, closes by button / Escape / link, page locked, nothing jumps, the desktop items in the desktop order), FL1
+Back on every wizard step that keeps the entries, FL2 a list page for what users create, A11 a required, unticked
+specialist-terms checkbox on the specialist sign-up. Owner decisions: `acceptance.naming`, `requiredPages`,
+`footerPages`, `collections`. Details: [`docs/acceptance.md`](docs/acceptance.md), [`CHANGELOG.md`](CHANGELOG.md).
+
 ## What changed in 5.9.0 (what the testers caught and the tool did not)
 
 The 70 HOLDLINE, VETTED, WALKTHRU and SHORTLIST tester cards (6–8 Dec 2026), mapped against 5.8.1: every in-scope miss is

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Join as a pro</title>
+<!-- A11 (5.10.0, Nastya, Dec 2026: "specialist signup lacks a checkbox agreeing to the specialist terms"). The pro
+     application posts to /api/pros. Variants in the query string:
+       ?good     a required, unticked "I agree to the Pro terms" box linking /pro-terms; the submit is refused without it
+       ?none     only the customer consent: "I agree to the Terms and Privacy Policy" (no Pro terms)
+       ?ticked   the Pro terms box is ticked when the page opens
+       ?loose    the box is there, unticked, but not required: the form posts without it
+       ?steps    a two-step application; the required box is on step 2 -->
+<style> body { margin: 0; font: 16px/1.5 Arial, sans-serif; } main { padding: 24px; max-width: 480px; } label { display: block; margin: 12px 0; } input[type=email], input[type=text], input[type=password] { display: block; width: 100%; height: 40px; } button { height: 44px; padding: 0 16px; } .err { color: #b00020; } </style></head>
+<body><header><a href="/">Acme</a></header>
+<main><h1>Apply as a pro</h1><form id="f" method="post" action="/api/pros" novalidate></form><p class="err" id="err" role="alert"></p></main>
+<footer><a href="/terms">Terms</a> <a href="/pro-terms">Pro terms</a> <a href="/privacy">Privacy</a></footer>
+<script>
+  const V = location.search.slice(1) || "good";
+  const f = document.getElementById("f");
+  const fields = '<label>Full name <input type="text" name="name" required></label><label>Email <input type="email" name="email" required></label><label>Password <input type="password" name="password" required></label>';
+  const general = '<label><input type="checkbox" name="consent" required> I agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a></label>';
+  const pro = (attrs) => `<label><input type="checkbox" name="proTerms" ${attrs}> I agree to the <a href="/pro-terms">Pro terms</a></label>`;
+  let step = 1;
+  function render() {
+    if (V === "steps") {
+      f.innerHTML = step === 1 ? `<p>Step 1 of 2</p>${fields}<button type="button" id="next">Next</button>` : `<p>Step 2 of 2</p>${general}${pro("required")}<button type="submit">Submit application</button>`;
+      const nx = document.getElementById("next");
+      if (nx) nx.onclick = () => { for (const el of f.querySelectorAll("[required]")) if (!el.value) return; step = 2; render(); };
+      return;
+    }
+    f.innerHTML = fields + general + (V === "none" ? "" : pro(V === "ticked" ? "required checked" : V === "loose" ? "" : "required")) + '<button type="submit">Create pro account</button>';
+  }
+  render();
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    for (const el of f.querySelectorAll("[required]")) if (el.type === "checkbox" ? !el.checked : !el.value) { document.getElementById("err").textContent = "Please complete every required field."; return; }
+    fetch("/api/pros", { method: "POST", body: new FormData(f) }).catch(() => {});
+  });
+</script></body></html>

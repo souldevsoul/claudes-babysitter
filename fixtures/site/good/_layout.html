@@ -20,9 +20,10 @@ main a{color:var(--primary)}
 .pol{display:grid;grid-template-columns:200px 1fr;gap:24px}
 .eye{border:0;background:var(--bg);color:var(--fg);cursor:pointer;height:32px;border-radius:var(--radius)}
 </style></head><body>
-<header><a href="/" aria-label="Acme home">Acme</a><a href="/pricing">Pricing</a><a href="/about">About</a><select id="cur" aria-label="Currency" style="height:36px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--fg);cursor:pointer"><option>EUR</option><option>USD</option></select><a class="btn" href="/register">Get started</a></header>
+<header><a href="/" aria-label="Acme home">Acme</a><a href="/pricing">Pricing</a><a href="/about">About</a><select id="cur" aria-label="Currency" style="height:36px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);color:var(--fg);cursor:pointer"><option>EUR</option><option>USD</option></select><a class="btn" href="/register">Create account</a></header>
 <main>{{MAIN}}</main>
 <footer>
+<nav aria-label="Pages"><a href="/pricing">Pricing</a> <a href="/about">About</a> <a href="/support">Support</a> <a href="/contact">Contact</a></nav>
 <div class="legal"><a href="/terms">Terms of Service</a><a href="/refund">Refund Policy</a><a href="/privacy">Privacy Policy</a><a href="/cookies">Cookie Policy</a><a href="#" id="manage-cookies">Manage cookies</a></div>
 <p>Acme Sp. z o.o. · ul. Prosta 1, 00-001 Warszawa, Poland · KRS 0000000001 · <a href="mailto:support@acme.test">support@acme.test</a></p>
 <p>We accept <svg aria-label="Visa" width="32" height="20" role="img"><rect width="32" height="20" fill="#3346d3"/></svg> <svg aria-label="Mastercard" width="32" height="20" role="img"><rect width="32" height="20" fill="#14141f"/></svg></p>

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Burger</title>
+<!-- N12 (5.10.0, Nastya, Dec 2026: "header and burger logic wrong, on mobile things jump"). One page, its variant in
+     the query string (kept on every link so the next page is the same variant):
+       ?good    a fixed header, a full-height overlay menu under it; the page is locked while it is open; the burger,
+                a close × and Escape close it; a link opens the next page with the menu closed; the desktop order
+       ?nolock  the page behind the open menu scrolls
+       ?noesc   Escape does nothing
+       ?push    the menu opens inside a static header and pushes the page down
+       ?jump    the logo moves 24px when the menu opens
+       ?order   the menu lists Pricing before Specialists and leaves out Contact
+       ?stay    a link in the menu changes the page in place (client-side) and leaves the menu open
+       ?top     the lock fixes <body> and forgets the scroll position: closing jumps the page to the top
+       ?wide    the open panel is 140% of the screen wide
+       ?noclose the burger only opens; there is no close × -->
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { font: 16px/1.5 Arial, sans-serif; color: #111; background: #fff; }
+  header { position: fixed; top: 0; left: 0; right: 0; height: 64px; background: #fff; border-bottom: 1px solid #ddd; z-index: 50; }
+  .push header { position: static; height: auto; }
+  .bar { height: 64px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; }
+  .jumped .bar { padding-left: 40px; }
+  .logo { font-weight: 700; color: #111; text-decoration: none; display: inline-flex; align-items: center; height: 44px; }
+  .links { display: none; gap: 20px; }
+  .links a { color: #111; text-decoration: none; }
+  #burger { width: 44px; height: 44px; border: 0; background: transparent; display: inline-flex; align-items: center; justify-content: center; }
+  @media (min-width: 1024px) { .links { display: flex; } #burger { display: none; } }
+  #panel { position: fixed; top: 64px; left: 0; right: 0; bottom: 0; background: #fff; padding: 16px; z-index: 40; }
+  .push #panel { position: static; }
+  .wide #panel { right: auto; width: 140vw; }
+  #panel[hidden] { display: none; }
+  #panel a { display: block; height: 48px; line-height: 48px; color: #111; text-decoration: none; }
+  #panel .x { position: absolute; top: 8px; right: 8px; width: 44px; height: 44px; border: 0; background: #eee; }
+  main { padding: 96px 16px 48px; }
+  .push main { padding-top: 16px; }
+  section { min-height: 900px; border-top: 1px solid #eee; }
+  html.locked, html.locked body { overflow: hidden; }
+</style></head>
+<body>
+<header>
+  <div class="bar">
+    <a class="logo" href="/" aria-label="Acme home">Acme</a>
+    <nav class="links" aria-label="Main" id="desk"></nav>
+    <button id="burger" aria-label="Open menu" aria-expanded="false" aria-controls="panel"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18" stroke="#111" stroke-width="2"/></svg></button>
+  </div>
+  <div id="panel" hidden></div>
+</header>
+<main><h1 id="h">Find a specialist for your home</h1><p>Book vetted specialists for repairs, cleaning and more.</p><section><h2>How it works</h2><p>Tell us what you need.</p></section><section><h2>Pricing</h2></section></main>
+<footer><a href="/terms">Terms</a></footer>
+<script>
+  const V = (location.search.slice(1).split("&")[0] || "good");
+  if (V === "push") document.body.classList.add("push");
+  if (V === "wide") document.body.classList.add("wide");
+  const q = location.search;
+  const items = [["/specialists", "Specialists"], ["/pricing", "Pricing"], ["/about", "About"], ["/contact", "Contact"]];
+  const menu = V === "order" ? [items[1], items[0], items[2]] : items;
+  document.getElementById("desk").innerHTML = items.map(([h, t]) => `<a href="${h}${q}">${t}</a>`).join("");
+  const panel = document.getElementById("panel"), burger = document.getElementById("burger");
+  panel.innerHTML = (V === "noclose" ? "" : '<button class="x" aria-label="Close menu">×</button>') + menu.map(([h, t]) => `<a href="${h}${q}">${t}</a>`).join("");
+  let y0 = 0;
+  const isOpen = () => !panel.hidden;
+  function open() {
+    panel.hidden = false; burger.setAttribute("aria-expanded", "true");
+    if (V === "jump") document.body.classList.add("jumped");
+    if (V === "top") { y0 = scrollY; document.body.style.position = "fixed"; document.body.style.width = "100%"; document.body.style.top = "0"; }
+    else if (V !== "nolock") document.documentElement.classList.add("locked");
+  }
+  function close() {
+    panel.hidden = true; burger.setAttribute("aria-expanded", "false");
+    document.body.classList.remove("jumped");
+    if (V === "top") { document.body.style.position = ""; document.body.style.top = ""; window.scrollTo(0, 0); }
+    document.documentElement.classList.remove("locked");
+  }
+  burger.addEventListener("click", () => { if (!isOpen()) open(); else if (V !== "noclose") close(); });
+  panel.addEventListener("click", (e) => {
+    if (e.target.closest(".x")) return close();
+    const a = e.target.closest("a");
+    if (a && V === "stay") { e.preventDefault(); history.pushState({}, "", a.getAttribute("href")); document.getElementById("h").textContent = a.textContent; }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && V !== "noesc" && isOpen()) close(); });
+</script>
+</body></html>
