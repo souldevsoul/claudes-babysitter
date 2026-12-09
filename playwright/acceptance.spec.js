@@ -405,15 +405,20 @@ test.describe("acceptance site-wide", () => {
             const ctx = await ctxFor(browser, v.auth, v.role);
             const page = await ctx.newPage();
             await open(page, v.path);
-            const got = await nf.collectControls(page).catch(() => null);
+            // a page that sent this visitor to sign-in (or home) is not this page for this audience: it is read where it landed
+            const landed = (() => { try { return new URL(page.url()).pathname.replace(/\/+$/, "") || "/"; } catch { return v.path; } })();
+            const moved = landed !== (v.path.split(/[?#]/)[0].replace(/\/+$/, "") || "/") && (isAuthPath(landed, acc) || landed === "/");
+            const got = moved ? null : await nf.collectControls(page).catch(() => null);
             await ctx.close();
+            if (moved) { test.info().annotations.push({ type: "not tested", description: `N7–N11: ${v.path} (${v.audience}) redirected to ${landed}` }); continue; }
             if (!got) { test.info().annotations.push({ type: "not tested", description: `N7: ${v.path} (${v.audience}) could not be read` }); continue; }
             const tag = (x) => ({ ...x, route: v.path, audience: v.audience });
             controls.push(...got.controls.map(tag));
             items.push(...got.controls.map(tag), ...got.headings.map(tag));
             pages.push({ route: v.path, h1: got.h1 });
             forms.push(...got.forms.map(tag));
-            if (got.footer) footers.push({ route: v.path, audience: v.audience, links: got.footer });
+            // sign-in / sign-up carry a minimal footer (A6, FM8): the required pages are asked of the site's own footer
+            if (got.footer && !isAuthPath(v.path, acc)) footers.push({ route: v.path, audience: v.audience, links: got.footer });
             if (v.auth) {
                 nav.push(...got.nav);
                 // the dashboard's own links are signed-in navigation too

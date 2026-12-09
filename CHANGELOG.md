@@ -37,11 +37,15 @@ All hard; each can be switched off in `acceptance.skip`.
 - **A11** when the site has specialist / pro terms, the specialist sign-up has a checkbox linking them, unticked by
   default, and the filled form does not go through without it (requests aborted and recorded, nothing is created).
 
-**Breaking.** These checks are new and hard, so a product that passed 5.9.0 can fail 5.10.0 on them. On the five products
-as they are today (read from their code and their live public pages, signed out — see the PR for the list) expect N10
-on HOLDLINE, WALKTHRU and SHORTLIST (no About / Support / Contact pages), N7 / N8 on the sign-up and sign-in labels,
-and FL2 where a `/x/new` has no list. Fix the product, or record the owner's decision in `acceptance.naming`,
-`requiredPages`, `footerPages`, `collections` or `acceptance.skip` with a reason.
+**Breaking.** These checks are new and hard, so a product that passed 5.9.0 can fail 5.10.0. Read-only, signed out, on
+the five live sites (9 Dec 2026): N7 on every product (sign-up CTAs with many names — "Start free" / "Create an account"
+/ "Check it first" on VETTED, "Start with Career change" … on SHORTLIST; "Every price and pack" → /pricing; "Open the
+FAQ" → /faq; "Top up" → /wallet), N8 sign up on VETTED and SHORTLIST (Start free / Create account) and the role on
+QUOTEFIELD (pros / Specialist), N11 on HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU (Sign in and the sign-up CTA in the other
+order in the footer), FL2 on HOLDLINE (/problems/new) and WALKTHRU (/homes/new) unless the signed-in navigation names
+them. N10 was clean on the live sites. N9, N12, FL1, A11 and the signed-in half were not run against production. Fix
+the product, or record the owner's decision in `acceptance.naming`, `requiredPages`, `footerPages`, `collections` or
+`acceptance.skip` with a reason.
 
 Tests: `test/misses-5100-a.test.mjs`, `test/misses-5100-b.test.mjs` (`npm run test:5100`; `NO_BROWSER=1` runs the pure
 parts), fixtures `test/fixtures/nav-flows/` (burger, wizard, specialist sign-up — each with its good and bad variants).
