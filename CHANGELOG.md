@@ -29,7 +29,18 @@ pages, currencies against the app's list, facts, terms, menus, setting values; e
 **The gate**: `babysitter gate` — pre-push hook (installed by init / install-hooks, husky too) and a `browser-gate` CI
 job: `gate.checks` (M1, A5, 2.25, CT10, B4) in a browser on the changed routes (every route in CI), then the freshness
 gate (`lib/freshness.js`: `e2e` records the commit and the uncommitted UI files it checked). The Stop hook notes stale
-results (`gate.stopHook: "block"` blocks). `doctor` lists a missing pre-push hook as not wired.
+results (`gate.stopHook: "block"` blocks). `doctor` lists a missing pre-push hook as not wired. Stale results only
+warn by default (`gate.freshness: "warn"`): the push goes through with the message until the owner sets `"block"`.
+
+**R1 in WebKit**: a `webkit-390` project runs R1 alone in WebKit; on by default in CI, opt-in locally
+(`BABYSITTER_WEBKIT=1` / `invariants.webkit`). The CI template installs webkit.
+
+**Declared style choices S1–S8** (`lib/choices.js`, `playwright/checks/choices.js`): `layout.cardColumns`,
+`layout.phoneTables`, `layout.phonePrimaryButton`, `layout.cardSlots`, `layout.sectionIntro`, `layout.tableCellVAlign`,
+`layout.figureCaptionAlign`, `nav.menuOrder`. The product declares; undeclared ones are not checked, or checked for
+one way per page where mixing is the defect. **R17** `footer.audience: "public"` and **R18** `content.selfWords`
+(static). **6.4** also fails small text (< 16 px) with negative letter-spacing (`layout.smallTextTracking`). **F1**
+`acceptance.footerManageCookies: "forbidden"`. **FM3** `forms.clearPasswordsOnError`. doctor validates the new values.
 
 **Changed checks**: 3.8 follows 4 links (`invariants.navLinks`) and `invariants.footerAnchor: "top"`; FM6 asks for a
 Top-up link in its note; D1 also requests the source's internal links; C1 `acceptance.cookieCategories: "standard"`;

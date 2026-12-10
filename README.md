@@ -138,8 +138,10 @@ a particular look:
   findings with the quoted sentence;
 - **`doctor`** checks the config against the app (routes, roles, currencies, facts, terms, menus);
 - **the gate**: `babysitter gate` on pre-push and in CI — M1, A5, 2.25, CT10, B4 in a browser on the changed routes,
-  then the freshness gate (runtime results must be about the code being pushed); the Stop hook says when they are
-  stale;
+  then the freshness gate (runtime results must be about the code being pushed; it warns by default, `gate.freshness:
+  "block"` makes it stop the push); the Stop hook says when they are stale; R1 also runs in WebKit (in CI);
+- **declared style choices** S1–S8 (card columns, phone tables, phone primary buttons, card rows, section intros, cell
+  alignment, figure captions, menu order), R17 footer audience, R18 self words — the product states its choice;
 - **settings for the product's own choices** (footer anchors, cookie categories, figure alignment, button styles,
   bundle rounding) and their defaults: [docs/invariants.md#owner-defaults](docs/invariants.md#owner-defaults).
 

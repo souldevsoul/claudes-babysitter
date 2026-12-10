@@ -4,7 +4,9 @@
 Nexus, pulled 2026-12-08/09. "Verdict" is the coverage by 6.0.0 (the checks before this release), judged against
 each check's documented behaviour. "6.1.0" is what closes the gap now: a rule (docs/structure.md,
 docs/invariants.md), a config option the product sets (the product declares its choice; the tool checks it is applied
-everywhere), an option proposed but NOT implemented in this release, or "cannot automate" with the reason.
+everywhere), or "cannot automate" with the reason. Every card has one of these; none is left without a reason.
+Config-option cards are closed once the product declares its choice in babysitter.config.json (until then the
+undeclared behaviour in docs/invariants.md#declared-style-choices applies).
 
 Rules compare a product with itself only — never with another product, never with a particular look.
 
@@ -12,8 +14,8 @@ Rules compare a product with itself only — never with another product, never w
 |---|---|
 | covered by existing checks | 50 |
 | closed by a 6.1.0 rule | 67 |
-| closed by a config option (implemented) | 2 |
-| needs a config option or check extension proposed, not in 6.1.0 | 17 |
+| closed by a config option or check extension (implemented) | 19 |
+| needs a config option or check extension, not implemented | 0 |
 | cannot automate (reason given) | 8 |
 
 | Card | Product | Summary | 6.0.0 verdict | What closes it | 6.1.0 |
@@ -36,12 +38,12 @@ Rules compare a product with itself only — never with another product, never w
 | cmxfgcxjp0 | holdline | Home 'Pay for the call' block: wider heading, wallet beside it; Pricing button text invisible | PARTLY | 6.4; cannot automate: layout redesign request | cannot automate: layout redesign request |
 | cmxfghm080 | holdline | Current page must be highlighted in every menu (header, footer, burger, user menu), and only it | PARTLY | R2 | rule R2 |
 | cmxfgj3dj0 | holdline | /work-with-us cards: matching slots must line up; nothing overflows in any currency | COVERED | 2.6, 2.14 | covered (existing checks) |
-| cmxfgkrn60 | holdline | Footer shows the signed-in user menu; footer should hold all public pages and only them | PARTLY | R2 + config option footer.audience: "public" (footer = every public route, same signed in/out) | rule R2; config option `footer.audience` proposed — not in 6.1.0 |
+| cmxfgkrn60 | holdline | Footer shows the signed-in user menu; footer should hold all public pages and only them | PARTLY | R2 + config option footer.audience: "public" (footer = every public route, same signed in/out) | rule R2; config option `footer.audience: "public"` → R17 (static) |
 | cmxfgqpee0 | holdline | No Payment and Cancellation policies although a Refund policy exists | NOT | R3 | rule R3 |
 | cmxfgscys0 | holdline | Auth pages look very different from each other; left/right blocks not centred or symmetric | NOT | R14 | rule R14 |
-| cmxfhhlmi0 | holdline | Phone: pricing tiles in a 2x2 grid leave an empty corner; make them a full-width 1-column list | NOT | config option layout.cardColumns.phone: 1 (every card grid at phone widths uses the declared column count) | config option `layout.cardColumns.phone` proposed — not in 6.1.0 |
-| cmxfhkag00 | holdline | /wallet History table not adapted to 360px; check every table | PARTLY | config option layout.phoneTables: "stacked"\ | config option `layout.phoneTables` proposed — not in 6.1.0 |
-| cmxfhlov60 | holdline | Signed-in burger: swap currency selector and Settings | NOT | config option nav.menuOrder (declared order of account controls in burger/account menu) | config option `nav.menuOrder` proposed — not in 6.1.0 |
+| cmxfhhlmi0 | holdline | Phone: pricing tiles in a 2x2 grid leave an empty corner; make them a full-width 1-column list | NOT | config option layout.cardColumns.phone: 1 (every card grid at phone widths uses the declared column count) | config option `layout.cardColumns.phone` → S1 |
+| cmxfhkag00 | holdline | /wallet History table not adapted to 360px; check every table | PARTLY | config option layout.phoneTables: "stacked"\ | config option `layout.phoneTables` → S2 (undeclared: one way per page; wider than the screen always fails) |
+| cmxfhlov60 | holdline | Signed-in burger: swap currency selector and Settings | NOT | config option nav.menuOrder (declared order of account controls in burger/account menu) | config option `nav.menuOrder` → S8 |
 | cmxgvq2b10 | quotefield | Header currency switch to GBP: home prices stay in EUR | COVERED | M1 | covered (existing checks) |
 | cmxgvsdfr0 | quotefield | /faq support e-mail is not a mailto link | COVERED | CT10 | covered (existing checks) |
 | cmxgvsl5p0 | quotefield | Cookie 'Manage' has no category toggles | COVERED | C1, C2, C4 | covered (existing checks) |
@@ -63,8 +65,8 @@ Rules compare a product with itself only — never with another product, never w
 | cmxb774c30 | vetted | Phone /signup: 20x20 tap target | COVERED | 2.25 | covered (existing checks) |
 | cmxb78j7z0 | vetted | Footer legal order wrong | COVERED | F1 | covered (existing checks) |
 | cmxb78rqu0 | vetted | Cookie 'Manage' has no category toggles (duplicate) | COVERED | C1, C2, C4 | covered (existing checks) |
-| cmxb79uzr0 | vetted | /specialist-terms uses the word 'platform' (studio word ban) | PARTLY | config option content.selfWords: words the product never uses about itself (matched only with the product as subject) | config option `content.selfWords` proposed — not in 6.1.0 |
-| cmxb7aa5x0 | vetted | /refund-policy uses the word 'platform' | PARTLY | config option content.selfWords | config option `content.selfWords` proposed — not in 6.1.0 |
+| cmxb79uzr0 | vetted | /specialist-terms uses the word 'platform' (studio word ban) | PARTLY | config option content.selfWords: words the product never uses about itself (matched only with the product as subject) | config option `content.selfWords` → R18 (static) |
+| cmxb7aa5x0 | vetted | /refund-policy uses the word 'platform' | PARTLY | config option content.selfWords | config option `content.selfWords` → R18 (static) |
 | cmxb7ansq0 | vetted | Sign-up lacks Confirm password | COVERED | FM17 | covered (existing checks) |
 | cmxb7avb00 | vetted | 7 button styles on a page; reduce to at most 4 | PARTLY | R8 | rule R8 |
 | cmxb7cb2w0 | vetted | Phone: footer link /#how-it-works opens scrolled 1092px | PARTLY | R1 | rule R1 |
@@ -72,15 +74,15 @@ Rules compare a product with itself only — never with another product, never w
 | cmxb7f4r50 | vetted | Console errors: /account 404, /signin 401 | COVERED | E1; R12 | rule R12 |
 | cmxb7fkct0 | vetted | All checkboxes in the project's style | COVERED | 1.1, 1.20 | covered (existing checks) |
 | cmxb7fpth0 | vetted | Legal pages: date format, mailto, placeholder company/address | COVERED | CT6, CT10, CT2 | covered (existing checks) |
-| cmxdxn44e0 | vetted | Footer shows the signed-in user menu; footer should list every public page | PARTLY | R2 + config option footer.audience: "public" | rule R2; config option `footer.audience` proposed — not in 6.1.0 |
+| cmxdxn44e0 | vetted | Footer shows the signed-in user menu; footer should list every public page | PARTLY | R2 + config option footer.audience: "public" | rule R2; config option `footer.audience: "public"` → R17 (static) |
 | cmxdy21kc0 | vetted | No Payment and Cancellation policies although Refund exists | NOT | R3 | rule R3 |
 | cmxdy90v50 | vetted | Money shown with cents in places; show 2 decimals everywhere | COVERED | money (moneyFormat) | covered (existing checks) |
 | cmxe0kpdl0 | vetted | Pricing cards: slots (title, price, text) not level; no overflow in any currency | COVERED | 2.6, 2.14 | covered (existing checks) |
 | cmxe0r64h0 | vetted | Footer legal group headed 'Company' instead of 'Legal' | NOT | R3 (legal links sit under a 'Legal' group; heading word configurable) | rule R3 |
 | cmxe0so3e0 | vetted | Forgot-password should carry the e-mail typed on sign-in | COVERED | FM18 | covered (existing checks) |
-| cmxe10qib0 | vetted | Top-up dialog tiles too cramped, text does not fit; make a 1-column list | PARTLY | config option layout.cardColumns.dialog: 1 | config option `layout.cardColumns.dialog` proposed — not in 6.1.0 |
+| cmxe10qib0 | vetted | Top-up dialog tiles too cramped, text does not fit; make a 1-column list | PARTLY | config option layout.cardColumns.dialog: 1 | config option `layout.cardColumns.dialog` → S1 |
 | cmxe17hqr0 | vetted | Phone 360px: money pill overflows its card in the home demo; no horizontal scroll anywhere | PARTLY | R6 (adds the 360 pass); 2.14 | rule R6 |
-| cmxe1i8940 | vetted | Phone: primary buttons full width (centred) with a max width on tablets | PARTLY | config option layout.phonePrimaryButton: { width: "full", maxWidth: 420 } | config option `layout.phonePrimaryButton` proposed — not in 6.1.0 |
+| cmxe1i8940 | vetted | Phone: primary buttons full width (centred) with a max width on tablets | PARTLY | config option layout.phonePrimaryButton: { width: "full", maxWidth: 420 } | config option `layout.phonePrimaryButton` → S3 |
 | cmxe1pbif0 | vetted | Auth pages: right panel not centred symmetric to the left panel | NOT | R14 | rule R14 |
 | cmxdlqqtl0 | walkthru | Home demo: meter read at 00:09 but the Hall room starts at 00:12 | NOT | cannot automate: internal consistency of illustrative data (LLM pass at best, soft) | cannot automate: internal consistency of illustrative data (LLM pass at best, soft) |
 | cmxdlqyle0 | walkthru | Home: example letter amounts in £ while every price on the page is € | COVERED | M1 | covered (existing checks) |
@@ -93,9 +95,9 @@ Rules compare a product with itself only — never with another product, never w
 | cmxdn0san0 | walkthru | 'Builders in' tab keeps £ after switching to USD | COVERED | M1 | covered (existing checks) |
 | cmxdn0yzg0 | walkthru | GBP: two parts sum to £56.89 but the bundle is £56.90 | PARTLY | config option money.bundleTolerance: 0 (exact sums in every currency) | config `money.bundleTolerance` |
 | cmxdn3c1f0 | walkthru | Pack cards: titles, prices and bonus badge not on one line | COVERED | 2.6 | covered (existing checks) |
-| cmxdn3lvi0 | walkthru | Two menu cards: 2nd, 3rd rows not level across cards | PARTLY | config option layout.cardSlots: "all-rows" (every k-th row level across sibling cards) | config option `layout.cardSlots` proposed — not in 6.1.0 |
+| cmxdn3lvi0 | walkthru | Two menu cards: 2nd, 3rd rows not level across cards | PARTLY | config option layout.cardSlots: "all-rows" (every k-th row level across sibling cards) | config option `layout.cardSlots: "all-rows"` → S4 |
 | cmxdndjjw0 | walkthru | FAQ: gap before 'Filming' group 185px vs 65px elsewhere | COVERED | 2.23 | covered (existing checks) |
-| cmxdndr1w0 | walkthru | Work with us: list items in three role cards on different lines | PARTLY | config option layout.cardSlots: "all-rows" | config option `layout.cardSlots` proposed — not in 6.1.0 |
+| cmxdndr1w0 | walkthru | Work with us: list items in three role cards on different lines | PARTLY | config option layout.cardSlots: "all-rows" | config option `layout.cardSlots: "all-rows"` → S4 |
 | cmxfy8fy60 | walkthru | Terms vs FAQ: cancel-with-refund cut-off differs ('before a specialist starts' vs 'before it is sent') | PARTLY | R4 (facts: cancelCutoff; LLM extraction) | rule R4 |
 | cmxfy8qh10 | walkthru | GBP/USD prices shown without the conversion rate that Terms promise | NOT | R5 (promised rate is shown) | rule R5 |
 | cmxfyw95j0 | walkthru | Terms vs Refund policy vs FAQ: cancellation condition differs | PARTLY | R4 (LLM extraction) | rule R4 |
@@ -137,27 +139,27 @@ Rules compare a product with itself only — never with another product, never w
 | cmxhj6v4d0 | walkthru | 360px /records: '1test' one letter per line | PARTLY | R6 | rule R6 |
 | cmxhjlgh60 | walkthru | Summary: long status badges squeeze list-card text to one letter per line on all lists | PARTLY | R6 | rule R6 |
 | cmxd71rzi0 | shortlist | Cookie settings window not centred | COVERED | 2.26 | covered (existing checks) |
-| cmxd725d00 | shortlist | Section intro text sits right of the heading in some blocks, below it in others | COVERED | 2.22 + config option layout.sectionIntro: "below"\ | config option `layout.sectionIntro` proposed — not in 6.1.0 |
-| cmxd72iy80 | shortlist | Pricing table: Credits/Price sit at the row top, not vertically centred | PARTLY | config option layout.tableCellVAlign: "middle"\ | config option `layout.tableCellVAlign` proposed — not in 6.1.0 |
+| cmxd725d00 | shortlist | Section intro text sits right of the heading in some blocks, below it in others | COVERED | 2.22 + config option layout.sectionIntro: "below"\ | config option `layout.sectionIntro` → S5 (undeclared: one way per page) |
+| cmxd72iy80 | shortlist | Pricing table: Credits/Price sit at the row top, not vertically centred | PARTLY | config option layout.tableCellVAlign: "middle"\ | config option `layout.tableCellVAlign` → S6 (undeclared: one way per table) |
 | cmxd7398z0 | shortlist | 'Need a different amount? Top up anything…' is small, pale and has no Top-up link | PARTLY | R9 (generalised: any copy offering a top-up carries the Top-up link) | rule R9 |
 | cmxd74v9d0 | shortlist | Footer Legal lacks Payment and Cancellation policies although credits are sold | NOT | R3 | rule R3 |
-| cmxd75w920 | shortlist | Remove 'Manage cookies' from the footer | PARTLY | config option acceptance.footerManageCookies: "required"\ | config option `acceptance.footerManageCookies` proposed — not in 6.1.0 |
+| cmxd75w920 | shortlist | Remove 'Manage cookies' from the footer | PARTLY | config option acceptance.footerManageCookies: "required"\ | config option `acceptance.footerManageCookies: "forbidden"` (F1) |
 | cmxd77jux0 | shortlist | All dates DD.MM.YYYY | COVERED | CT6 | covered (existing checks) |
 | cmxd83ezq0 | shortlist | 'Manage cookies' button on /cookie-policy stretched full width | PARTLY | R8 (width mode hug/fill counts as a style dimension) | rule R8 |
 | cmxd89xl40 | shortlist | Dashboard: decorative yellow highlight paints over the word 'profile' | NOT | R7 | rule R7 |
 | cmxd8d4lb0 | shortlist | 'No shortlist yet' card: checklist starts left of the paragraph above | PARTLY | R16 | rule R16 |
 | cmxd8jjde0 | shortlist | Settings e-mail field looks editable/clickable | COVERED | FM19, FM10 | covered (existing checks) |
 | cmxd98haz0 | shortlist | Highlight paints over the word for a moment on load | NOT | R7 (sampled during load, rAF recorder as in FM9) | rule R7 |
-| cmxd9mxcp0 | shortlist | Change-password fields keep values after 'current password is not right' | PARTLY | config option forms.clearPasswordsOnError: true | config option `forms.clearPasswordsOnError` proposed — not in 6.1.0 |
+| cmxd9mxcp0 | shortlist | Change-password fields keep values after 'current password is not right' | PARTLY | config option forms.clearPasswordsOnError: true | config option `forms.clearPasswordsOnError` (FM3) |
 | cmxd9qnke0 | shortlist | Forgot-password e-mail cannot be sent (server error) | OUT | cannot automate: real send is outside the sandbox | cannot automate: real send is outside the sandbox |
 | cmxgdwqm80 | shortlist | Highlight still hides 'profile' (regression) | NOT | R7 | rule R7 |
-| cmxge8od00 | shortlist | /wallet: small 'credits' next to the big figure, letters crowd together | PARTLY | 6.4 extended: negative letter-spacing on text under 16px | 6.4 to be extended (negative letter-spacing on text under 16 px) — proposed, not in 6.1.0 |
+| cmxge8od00 | shortlist | /wallet: small 'credits' next to the big figure, letters crowd together | PARTLY | 6.4 extended: negative letter-spacing on text under 16px | 6.4 extended: negative letter-spacing under 16 px (`layout.smallTextTracking`) |
 | cmxgei5k10 | shortlist | Settings: right-hand controls in one column differ in width and kind | NOT | R8 (trailing controls in one list share size/kind) | rule R8 |
 | cmxhllnu50 | shortlist | Same pack 'Moving abroad' shown as 6,000 cr and 6,720 cr on one page | NOT | R4 (pricing.ts) | rule R4 |
 | cmxhllv6m0 | shortlist | Demo: '4 jobs kept, 1 dropped' / tab count 4, but 3 kept cards | NOT | R15 | rule R15 |
 | cmxhlt9lq0 | shortlist | 1024px: 'shortlist is ready' plaque covers the demo window title | PARTLY | R7 (adds 1024) | rule R7 |
 | cmxhlv3xs0 | shortlist | Tilted 'The listing' card pokes past the left content edge and misaligns with its pair | NOT | R16 | rule R16 |
-| cmxhlw3le0 | shortlist | 'What €10 gets you': big figures not centred over their captions | NOT | config option layout.figureCaptionAlign: "start"\ | config option `layout.figureCaptionAlign` proposed — not in 6.1.0 |
+| cmxhlw3le0 | shortlist | 'What €10 gets you': big figures not centred over their captions | NOT | config option layout.figureCaptionAlign: "start"\ | config option `layout.figureCaptionAlign` → S7 (undeclared: one way per group) |
 | cmxhlwjo20 | shortlist | Middle pack card pushed down 30px by its 'Good place to start' badge | COVERED | 2.6 | covered (existing checks) |
 | cmxhmk2fs0 | shortlist | USD: '1 credit is $0.11' but 100 credits cost $10.88; no rate shown | COVERED | B4; R5 | rule R5 |
 | cmxhmkux00 | shortlist | 'See prices' goes to /#pricing while 'Pricing' goes to /pricing | NOT | R10 | rule R10 |

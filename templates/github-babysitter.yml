@@ -55,6 +55,6 @@ jobs:
       - name: Install
         run: npm ci
       - name: Browsers
-        run: npx --no playwright install --with-deps chromium
+        run: npx --no playwright install --with-deps chromium webkit # webkit: R1 in Safari (invariants.webkit)
       - name: Babysitter gate
         run: npx --no babysitter gate --ci

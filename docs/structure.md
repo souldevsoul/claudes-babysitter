@@ -24,6 +24,9 @@ Every rule compares the product with **itself**: never with another product, nev
 | **R12** account doors | `/account`, `/profile`, `/settings`, `/dashboard` exist (a page, a redirect) in a product with a signed-in area. The run probes them signed in too. | `structure.accountDoors` |
 | **R13** one time zone | dates formatted in one time zone (`timeZone:` values in the code); a typed date (`<input type="date">`) is not parsed with `new Date(value)` (UTC midnight → the day before west of UTC). The run types a date and reads it back. | `structure.timeZone` |
 
+| **R17** footer audience | with `footer.audience: "public"`: the footer is the public site's map — every public page is in it (`footer.omit` lists exceptions, `footer.home: true` adds `/`) and no signed-in page (those belong in the account menu / sidebar). F0 checks it is the same signed in and out. | `footer.audience`, `footer.omit` |
+| **R18** self words | with `content.selfWords: ["platform", "marketplace"]`: the product never calls itself those words — "our / this / the platform", "<name> is a platform"; a third party's ("the Stripe platform") passes | `content.selfWords` |
+
 `structure.skip: ["R10"]` turns a rule off; `structure: false` turns the layer off.
 
 ## `facts:` and `terms:`

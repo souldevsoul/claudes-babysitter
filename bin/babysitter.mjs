@@ -47,7 +47,7 @@
 //   version-check    → the product's copy against the latest release: a minor behind warns, a major behind fails
 //   doctor           → how the product is wired (hooks, CI, config) + the version check; 6.1.0: the config against
 //                      the app (routes, roles, currencies, facts, terms, menus) and the freshness of the runtime results
-//   structure [--json] → the site's structure from the source (menus, signed-in pages, plans) + R2 R3 R4 R5 R9 R10 R12 R13
+//   structure [--json] → the site's structure from the source (menus, signed-in pages, plans) + R2 R3 R4 R5 R9 R10 R12 R13 R17 R18
 //   gate [--ci]      → the push gate: gate.checks (M1 A5 2.25 CT10 B4) in a browser on the changed routes (every route
 //                      with --ci), then the freshness gate — runtime results must be about the code being pushed
 //   after-merge      → the git post-merge / post-rewrite re-check: static check of what the merge changed, then the
@@ -144,7 +144,7 @@ switch (cmd) {
   }
   case "structure": {
     // 6.1.0: the site's structure read from the source (lib/structure.js) — menus, signed-in pages, plans — and the
-    // structure rules over it (R2 R3 R4 R5 R9 R10 R12 R13). --json for the model as JSON.
+    // structure rules over it (R2 R3 R4 R5 R9 R10 R12 R13 R17 R18). --json for the model as JSON.
     const repo = process.env.BABYSITTER_ROOT || rest.find((x) => !x.startsWith("-")) || process.cwd();
     const { readFileSync: rf0 } = await import("node:fs");
     let cfg = {};
