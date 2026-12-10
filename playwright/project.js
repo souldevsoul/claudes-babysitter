@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { selectLocales, localize } from "../lib/locales.js";
 import { engine } from "../lib/engine.js";
+import { targetOf } from "../lib/target.js";
 
 /** @typedef {{ path: string, auth: boolean, role?: string, template?: string }} Route */
 
@@ -11,6 +12,10 @@ const root = process.env.BABYSITTER_ROOT || process.cwd();
 export const ROOT = root;
 export const STATE_DIR = resolve(root, ".babysitter");
 export const STORAGE = resolve(STATE_DIR, "storage.json");
+// 6.1.1: the run's target (lib/target.js). On a read-only target (not this machine) nobody signs in unless
+// --allow-signin-remote: the stored sessions of an earlier local run are not used, signed-in routes are not opened.
+export const TARGET = (() => { try { return targetOf(process.env, loadConfig()); } catch { return targetOf(process.env, {}); } })();
+const NO_SESSION = resolve(STATE_DIR, "storage.read-only-target.none.json");
 
 /**
  * Signed-in storage of a role (babysitter.config.json → roles, see prepare.mjs). The default role (LOGIN_EMAIL /
@@ -18,6 +23,7 @@ export const STORAGE = resolve(STATE_DIR, "storage.json");
  * @param {string} [role]
  */
 export function storageFor(role) {
+  if (!TARGET.signIn) return NO_SESSION;
   if (!role || role === "user") return defaultStorage();
   return resolve(STATE_DIR, `storage-${String(role).replace(/[^\w-]/g, "_")}.json`);
 }
@@ -28,6 +34,7 @@ export function storageFor(role) {
  * writes there, and crashed with ENOENT; A4 then looked for Sign out on a signed-out page.
  */
 export function defaultStorage() {
+  if (!TARGET.signIn) return NO_SESSION;
   if (existsSync(STORAGE)) return STORAGE;
   let roles = [];
   try { roles = (loadConfig().roles || []).map((r) => r?.name).filter(Boolean); } catch {}
@@ -46,9 +53,12 @@ export function loadConfig() {
 
 /** Routes: env ROUTES wins, then the crawl result, then config.routes, then "/". @returns {Route[]} */
 export function loadRoutes(cfg = loadConfig()) {
-  if (process.env.ROUTES) return process.env.ROUTES.split(",").map((s) => s.trim()).filter(Boolean).map((path) => ({ path, auth: existsSync(STORAGE) }));
+  // a read-only target without --allow-signin-remote: signed-out routes only (a crawl of an earlier signed-in run
+  // keeps its signed-in routes in routes.json)
+  const out = (list) => (TARGET.signIn ? list : list.filter((r) => !r.auth));
+  if (process.env.ROUTES) return out(process.env.ROUTES.split(",").map((s) => s.trim()).filter(Boolean).map((path) => ({ path, auth: TARGET.signIn && existsSync(STORAGE) })));
   const crawled = resolve(STATE_DIR, "routes.json");
-  if (existsSync(crawled)) return JSON.parse(readFileSync(crawled, "utf8"));
+  if (existsSync(crawled)) return out(JSON.parse(readFileSync(crawled, "utf8")));
   return (cfg.routes || ["/"]).map((path) => ({ path, auth: false }));
 }
 

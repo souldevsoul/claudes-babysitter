@@ -23,10 +23,10 @@
 //                    → the text pass: every route read once per locale × role at desktop width; the copy rules on that
 //                      one read, plus Jev (copy rules as questions, the text rule catalog, contradictions between and
 //                      inside pages, one term per concept → .babysitter/terms.json); merged into findings.json
-//   e2e [--skip-prepare] [--quick] [--only ui|acceptance|content|product] [--last-failed] [--full | --changed | --since <ref>]
+//   e2e [--skip-prepare] [--quick] [--only ui|acceptance|content] [--last-failed] [--allow-signin-remote] [--full | --changed | --since <ref>]
 //       [--full-matrix] [--server build|dev|url] [--classic | --express] [--no-cache] [...playwright args]
 //                    → prepare (login per role + crawl + languages) + the UI checks + states / languages / scroll
-//                      (run.spec.js) + business acceptance (acceptance.spec.js) + the product's own e2e/*.spec.ts, in one
+//                      (run.spec.js) + business acceptance (acceptance.spec.js) — never the product's own specs — in one
 //                      Playwright run. --only is a partial run and says so. Ends with a summary of what did not run, the
 //                      time block (.babysitter/timing.json) and the command that re-checks only the failures.
 //                    6.0.0 page engine (default): one load per route × viewport × role runs every suite's checks of it;
@@ -69,7 +69,7 @@ function playwright(args, env = process.env) {
   // widest of these, not of every configured viewport (5.5.0)
   const sel = [];
   for (let i = 0; i < args.length; i++) { const m = args[i].match(/^--project(?:=(.*))?$/); if (m) sel.push(...String(m[1] ?? args[i + 1] ?? "").split(",")); }
-  if (sel.filter(Boolean).length && !sel.includes("product")) env = { ...env, BABYSITTER_PROJECTS: sel.filter(Boolean).join(",") };
+  if (sel.filter(Boolean).length) env = { ...env, BABYSITTER_PROJECTS: sel.filter(Boolean).join(",") };
   let cli;
   try { cli = createRequire(join(root, "package.json")).resolve("@playwright/test/cli"); }
   catch { console.error("babysitter: @playwright/test is not installed next to Claude's Babysitter (npm install)"); return 2; }
@@ -261,6 +261,9 @@ switch (cmd) {
     const fullFlag = flag("--full");
     const serverFlag = take("--server");
     const noCache = flag("--no-cache");
+    // 6.1.1: a production target (not this machine) is signed out and read-only; --allow-signin-remote lets the roles
+    // sign in there (still read-only)
+    if (flag("--allow-signin-remote")) env.BABYSITTER_ALLOW_SIGNIN_REMOTE = "1";
     let changedFlag = flag("--changed");
     const since = take("--since");
     // 6.0.0 timing: every phase of the run, written to .babysitter/timing.json and shown in the summary
@@ -306,6 +309,20 @@ switch (cmd) {
       console.error(`babysitter e2e: checking ${server.note}`);
     }
     const quit = async (code) => { if (server) await server.stop(); process.exit(code); };
+    // 6.1.1: the target decides what the run may do there (lib/target.js); the banner says it before anything opens
+    {
+      const { targetOf, targetBanner } = await import("../lib/target.js");
+      const tgt = targetOf(env, cfgE);
+      if (tgt.readOnly) console.error(targetBanner(tgt));
+      try { (await import("node:fs")).rmSync(join(ROOT, ".babysitter/readonly-blocked.log"), { force: true }); } catch { }
+    }
+    // 6.1.1: browsers: what free memory allows now (lib/workers.js), decided once here so every process agrees
+    if (!env.WORKERS && !args.some((a) => /^(--workers|-j)(=|$)/.test(a))) {
+      const { workerPlan } = await import("../lib/workers.js");
+      const wp = workerPlan();
+      env.WORKERS = String(wp.workers);
+      console.error(`babysitter e2e: ${wp.workers} browser worker(s) — ${wp.why} (WORKERS / --workers overrides)`);
+    }
     if (express) {
       env.BABYSITTER_EXPRESS = "1";
       if (noCache) env.BABYSITTER_EXPRESS_CACHE = "0";
@@ -342,12 +359,14 @@ switch (cmd) {
     const { readdirSync } = await import("node:fs");
     const OWN = ["acceptance", "content"];
     const uiSpecs = readdirSync(join(root, "playwright")).filter((f) => /\.spec\.(t|j)s$/.test(f) && !OWN.some((o) => f.startsWith(`${o}.`))).map((f) => f.replace(/\.(t|j)s$/, ""));
-    const SUITES = { ui: uiSpecs, acceptance: ["acceptance.spec"], content: ["content.spec"], product: ["--project=product"] };
-    if (only && !SUITES[only]) { console.error(`babysitter e2e: --only ui | acceptance | content | product (got "${only}")`); process.exit(2); }
+    const SUITES = { ui: uiSpecs, acceptance: ["acceptance.spec"], content: ["content.spec"] };
+    // 6.1.1: Babysitter never runs the product's own specs (they read .env, seed databases, submit forms)
+    if (only === "product") { console.error("babysitter e2e: --only product is gone (6.1.1) — Babysitter runs only its own checks, never the product's e2e specs. Run those with the product's own runner (npx playwright test e2e/)."); await quit(2); }
+    if (only && !SUITES[only]) { console.error(`babysitter e2e: --only ui | acceptance | content (got "${only}")`); await quit(2); }
     // the specs know which suites share the run (B1 defers to content's CT1 unless content is left out)
     if (only) env.BABYSITTER_ONLY = only;
     if (only) {
-      const skippedNames = { ui: `UI checks + states/languages/scroll (${uiSpecs.join(", ")})`, acceptance: "business acceptance (acceptance.spec: B1 copy leaks, B2–B4 money, H1/H2 hover and cursor, N1/N4/N6, F0–F5 footer, P1–P3 policies, D1–D3, C1/C2 cookies, M1 currency, A1–A9 sign-in)", content: "copy (content.spec: CT1–CT22 unfinished copy, test data, raw errors, punctuation, dates, plurals, email MX + mailto, translations, legal names, © line, one name per concept, conflicting policy facts, link / action label drift, named pages that do not exist)", product: "the product's own e2e/*.spec.ts" };
+      const skippedNames = { ui: `UI checks + states/languages/scroll (${uiSpecs.join(", ")})`, acceptance: "business acceptance (acceptance.spec: B1 copy leaks, B2–B4 money, H1/H2 hover and cursor, N1/N4/N6, F0–F5 footer, P1–P3 policies, D1–D3, C1/C2 cookies, M1 currency, A1–A9 sign-in)", content: "copy (content.spec: CT1–CT22 unfinished copy, test data, raw errors, punctuation, dates, plurals, email MX + mailto, translations, legal names, © line, one name per concept, conflicting policy facts, link / action label drift, named pages that do not exist)" };
       const off = Object.keys(SUITES).filter((k) => k !== only);
       console.error(`${"!".repeat(64)}\n!! PARTIAL RUN (--only ${only}). NOT RUN:\n${off.map((k) => `!!   ✗ ${skippedNames[k]}`).join("\n")}\n!! Defects those suites catch will not be found. Drop --only for a full check.\n${"!".repeat(64)}`);
     }
@@ -434,9 +453,8 @@ switch (cmd) {
       const named = args.filter((a) => /^[\w-]+\.spec(\.js)?$/.test(a)).map((a) => a.replace(/\.spec(\.js)?$/, "")).filter((n) => existsSync(join(root, "playwright/suites", `${n}.js`)));
       if (named.length) { env.BABYSITTER_PAGE_SUITES = named.join(","); args.push("page.spec", "snapshots.setup"); }
       // the site-wide tests run as a teardown project, which Playwright runs in full: their filters go by env
-      const siteFiles = named.length ? named : only && only !== "product" ? SUITES[only].map((x) => x.replace(/\.spec$/, "")) : null;
-      if (only === "product") env.BABYSITTER_SITE_FILES = "none";
-      else if (siteFiles) env.BABYSITTER_SITE_FILES = siteFiles.join(",");
+      const siteFiles = named.length ? named : only ? SUITES[only].map((x) => x.replace(/\.spec$/, "")) : null;
+      if (siteFiles) env.BABYSITTER_SITE_FILES = siteFiles.join(",");
       if (env.BABYSITTER_EXPRESS_GREP) env.BABYSITTER_SITE_GREP = env.BABYSITTER_EXPRESS_GREP;
       if (env.BABYSITTER_EXPRESS_GREP_INVERT) env.BABYSITTER_SITE_GREP_INVERT = env.BABYSITTER_EXPRESS_GREP_INVERT;
       if (lastFailed) {
@@ -450,8 +468,7 @@ switch (cmd) {
         } catch { }
       }
     }
-    if (only === "product") args.unshift("--project=product");
-    else if (only) args.unshift(...SUITES[only], ...(eng === "page" ? ["page.spec", "snapshots.setup"] : []));
+    if (only) args.unshift(...SUITES[only], ...(eng === "page" ? ["page.spec", "snapshots.setup"] : []));
     // a run that crashed before Playwright wrote its report (a config that does not load, a missing browser) is a
     // failure, loudly — never a quiet summary of nothing, or of the previous run's report
     const reportFile = env.PLAYWRIGHT_JSON_OUTPUT_NAME || join(ROOT, ".babysitter/report.json");
@@ -500,6 +517,6 @@ switch (cmd) {
   case "after-merge": node("bin/after-merge.mjs", rest); break;
   case "misses": node("bin/misses.mjs", rest); break;
   default:
-    console.log("usage: babysitter <init|update|check|version-check|doctor|structure|gate|audit|content|prepare|test-ui|e2e|fix-plan|after-merge|misses> [...]\n  e2e [--skip-prepare] [--quick] [--only ui|acceptance|content|product] [--last-failed] [--full | --changed | --since <ref>] [--full-matrix] [--server build|dev|url] [--classic | --express] [--no-cache]\n  init [repo] [--new|--existing] [--link|--vendor] [--ci] [--url URL] [--dev-url URL] [--dry-run] [--no-install] [--yes] [--force]");
+    console.log("usage: babysitter <init|update|check|version-check|doctor|structure|gate|audit|content|prepare|test-ui|e2e|fix-plan|after-merge|misses> [...]\n  e2e [--skip-prepare] [--quick] [--only ui|acceptance|content] [--last-failed] [--full | --changed | --since <ref>] [--full-matrix] [--server build|dev|url] [--allow-signin-remote] [--classic | --express] [--no-cache]\n  init [repo] [--new|--existing] [--link|--vendor] [--ci] [--url URL] [--dev-url URL] [--dry-run] [--no-install] [--yes] [--force]");
     process.exit(cmd ? 2 : 0);
 }

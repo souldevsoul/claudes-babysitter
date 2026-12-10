@@ -8,7 +8,8 @@ import * as c from "./checks.js";
 import * as a from "./acceptance.js";
 import * as stg from "./checks/stage.js";
 import { resolveStage } from "../lib/stage.js";
-import { loadConfig, loadRoutes, STORAGE, STATE_DIR, storageFor, ROOT } from "./project.js";
+import { loadConfig, loadRoutes, STORAGE, STATE_DIR, storageFor, ROOT, TARGET } from "./project.js";
+import { signInRefused } from "../lib/target.js";
 import { resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { scope, config, setup, decision } from "./skip.js";
@@ -601,6 +602,7 @@ test.describe("acceptance site-wide", () => {
     test("A4 sign out works with one click and stays signed out [BQA 11]", async ({ browser }) => {
         test.skip(!on("A4"), why("A4"));
         // 5.2.0: role credentials count (roles[].env), not LOGIN_EMAIL only — A4 never ran on role-based projects
+        test.skip(!TARGET.signIn, scope("A4", signInRefused(TARGET)));
         const creds = a.credentials(cfg);
         test.skip(!creds || !cfg.login, setup("A4", "needs LOGIN_EMAIL / LOGIN_PASSWORD (or a role in babysitter.config.json → roles with its env set) and config.login"));
         const ctx = await ctxFor(browser, false);

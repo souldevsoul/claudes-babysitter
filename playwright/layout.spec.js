@@ -132,7 +132,7 @@ test.describe("site-wide layout", () => {
                     await page.keyboard.press("Escape").catch(() => { });
                     await page.waitForTimeout(400);
                 };
-                await page.route("**/*", (r) => (r.request().method() === "GET" ? r.continue() : r.abort()));
+                await page.route("**/*", (r) => (r.request().method() === "GET" ? r.fallback() : r.abort()));
                 const mf = await L.moneyFormat(page, 3, { onEach });
                 wholes.push({ place: route.path, whole: mf.whole });
             }

@@ -21,6 +21,8 @@ import { dismissConsent } from "./consent.mjs";
 import { detectLocales } from "./locales.mjs";
 import { repoLocales, inOtherLocale } from "../lib/locales.js";
 import { templateOf } from "../lib/route-map.js";
+import { targetOf, signInRefused } from "../lib/target.js";
+import { installReadOnlyGuard } from "./guard.js";
 
 const root = process.env.BABYSITTER_ROOT || process.cwd();
 const cfgPath = process.env.BABYSITTER_CONFIG || resolve(root, "babysitter.config.json");
@@ -49,6 +51,13 @@ const storageFor = (role) => (!role || role === "user" ? storage : resolve(dir, 
 const maxPages = Number(process.env.MAX_PAGES || cfg.crawl?.maxPages || 40);
 const exclude = [/\/api\//, /log-?out|sign-?out|delete|unsubscribe|\/cdn-cgi\//i, /\.(pdf|zip|png|jpe?g|webp|svg|xml|txt|ics|csv)$/i, ...(cfg.crawl?.exclude || []).map((r) => new RegExp(r))];
 const log = (m) => console.log(`claudes-babysitter: ${m}`);
+// 6.1.1: a target that is not this machine is read-only and signed out (lib/target.js): the crawl's contexts abort
+// every non-GET request (the sign-in form's own POST included), and no role signs in unless --allow-signin-remote —
+// then only the sign-in of prepare itself is let through, and its sessions are used read-only by the checks
+const TARGET = targetOf({ ...process.env, BASE_URL: base }, cfg);
+const REFUSED = signInRefused(TARGET);
+const guarded = TARGET.readOnly && !TARGET.signIn ? installReadOnlyGuard(chromium, { logFile: resolve(dir, "readonly-blocked.log") }) : false;
+if (TARGET.readOnly) log(`production target ${TARGET.url}: ${TARGET.signIn ? "signing in (--allow-signin-remote), read-only checks" : "signed-out, read-only"}${guarded ? " — non-GET requests aborted" : ""}`);
 
 // ───────── route templates from the repo: every app router page.tsx → "/tasks/[id]" ─────────
 const repoFiles = (() => {
@@ -66,7 +75,7 @@ const idKey = (p) => p.split("/").map((s) => (/^\d+$|^[0-9a-f]{8,}$|^[0-9a-f-]{2
 const keyOf = (p) => templateFor(p) || idKey(p);
 
 const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || "chrome" });
-const crawlReport = { base, roles: [], dynamicTemplates: dynamic, missingDynamic: [], capped: [], clickedRows: [], locales: null, unlinked: [] };
+const crawlReport = { base, target: TARGET.readOnly ? { url: TARGET.url, readOnly: true, signIn: TARGET.signIn, why: TARGET.why } : null, roles: [], dynamicTemplates: dynamic, missingDynamic: [], capped: [], clickedRows: [], locales: null, unlinked: [] };
 const unlinkedStart = new Map();
 
 /**
@@ -226,6 +235,7 @@ let publicRoutes = await crawl(anon, seeds, false);
 await anon.close();
 const routes = [];
 for (const role of roles()) {
+  if (REFUSED) role.skip = REFUSED;
   if (role.skip) { crawlReport.roles.push({ name: role.name, ok: false, why: role.skip }); log(`role "${role.name}" not signed in — ${role.skip}`); continue; }
   try {
     const { ctx, landing } = await signIn({ ...role.creds, login: role.login }, role.seeds.length ? role.seeds : ["/"]);
@@ -282,7 +292,7 @@ for (const r of crawlReport.roles.filter((x) => !x.ok)) log(`⚠ role "${r.name}
 // 5.5.0: sign-in was asked for (roles, LOGIN_EMAIL or SESSION_COOKIES) and not one signed-in page was reached — the
 // run would check the public pages only and still look normal. That is a failure, loudly (BABYSITTER_SIGNED_OUT=1
 // says a signed-out run is meant).
-if (crawlReport.roles.length && !crawlReport.roles.some((r) => r.ok && r.pages > 0) && !/^(1|true|yes)$/i.test(process.env.BABYSITTER_SIGNED_OUT || "")) {
+if (crawlReport.roles.length && !REFUSED && !crawlReport.roles.some((r) => r.ok && r.pages > 0) && !/^(1|true|yes)$/i.test(process.env.BABYSITTER_SIGNED_OUT || "")) {
   console.error(`${"!".repeat(64)}\n!! claudes-babysitter: NO SIGNED-IN PAGE WAS REACHED — ${crawlReport.roles.length} role(s) configured, none signed in:\n${crawlReport.roles.map((r) => `!!   ✗ ${r.name}: ${r.ok ? "signed in, but no page beyond the public ones was found (set authRoutes)" : r.why}`).join("\n")}\n!! Dashboards, settings and wallets would not be checked. Fix the credentials / login.url, or set\n!! BABYSITTER_SIGNED_OUT=1 for a run that is meant to stay signed out.\n${"!".repeat(64)}`);
   process.exit(1);
 }

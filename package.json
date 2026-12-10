@@ -29,8 +29,9 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "npm run test:eslint && npm run test:stylelint && npm run test:check && npm run test:tt && npm run test:team && npm run test:acceptance && npm run test:run && npm run test:content && npm run test:layout && npm run test:studio && npm run test:forms && npm run test:fp && npm run test:misses && npm run test:issues && npm run test:misses550 && npm run test:express && npm run test:skips && npm run test:jev && npm run test:571 && npm run test:582 && npm run test:590 && npm run test:5100 && npm run test:update && npm run test:package && npm run test:seeded && node test/reap.test.mjs",
+    "test": "npm run test:eslint && npm run test:stylelint && npm run test:check && npm run test:tt && npm run test:team && npm run test:acceptance && npm run test:run && npm run test:content && npm run test:layout && npm run test:studio && npm run test:forms && npm run test:fp && npm run test:misses && npm run test:issues && npm run test:misses550 && npm run test:express && npm run test:skips && npm run test:jev && npm run test:571 && npm run test:582 && npm run test:590 && npm run test:5100 && npm run test:update && npm run test:package && npm run test:seeded && npm run test:safety && node test/reap.test.mjs",
     "test:fp": "node test/fp-510.test.mjs && node test/fp-560.test.mjs",
+    "test:safety": "node test/safety-611.test.mjs",
     "test:update": "node test/update.test.mjs",
     "test:skips": "node test/skip-report.test.mjs",
     "test:seeded": "node test/seeded-defects.test.mjs && node test/seeded-browser.test.mjs",

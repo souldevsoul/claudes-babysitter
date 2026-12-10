@@ -3358,7 +3358,7 @@ export async function interactionMotion(page, { reload, max = 30, perReload = 6,
     const notTested = [];
     await page.emulateMedia({ reducedMotion: "no-preference" }).catch(() => { });
     let reloading = false; // our own reloads pass; a click that would leave the page is stopped
-    const blockNav = (route) => (!reloading && route.request().isNavigationRequest() && route.request().frame() === page.mainFrame() ? route.abort() : route.continue()).catch(() => { });
+    const blockNav = (route) => (!reloading && route.request().isNavigationRequest() && route.request().frame() === page.mainFrame() ? route.abort() : route.fallback()).catch(() => { });
     const closePopup = (p) => p.close().catch(() => { });
     await page.route("**/*", blockNav);
     page.on("popup", closePopup);

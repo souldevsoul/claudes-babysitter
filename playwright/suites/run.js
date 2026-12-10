@@ -17,7 +17,8 @@ import * as L from "../checks/layout.js";
 import * as Rh from "../checks/rhythm.js";
 import * as fit from "../checks/fit.js";
 import * as money from "../checks/money.js";
-import { loadConfig, loadRoutes, storageFor, loadLocales, applyLocale, localize, viewports } from "../project.js";
+import { loadConfig, loadRoutes, storageFor, loadLocales, applyLocale, localize, viewports, TARGET } from "../project.js";
+import { signInRefused } from "../../lib/target.js";
 import { scope, config, setup } from "../skip.js";
 export const cfg = loadConfig();
 export const ROUTES = loadRoutes(cfg);
@@ -146,6 +147,7 @@ export function registerRoutes() {
             if (!route.auth) {
                 test("J2 a guest's choice survives sign-in (\"Sign in to …\" from a page with a choice) [J2]", async ({ page: shared, browser }) => {
                     test.skip(!/desktop-1440/.test(test.info().project.name), scope("*", "runs once, at desktop width"));
+                    test.skip(!TARGET.signIn, scope("J2", signInRefused(TARGET)));
                     const creds = a.credentials(cfg);
                     test.skip(!creds || !cfg.login?.url && !acc.auth.signIn, setup("J2", "needs a test account (LOGIN_EMAIL / a role's env) and login.url"));
                     test.setTimeout(120_000);

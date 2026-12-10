@@ -1,31 +1,30 @@
 // node playwright/prepare.mjs && npx playwright test -c playwright/playwright.config.js
 // Everything runs by default: the UI checks (babysitter.spec.js), business acceptance (acceptance.spec.js), the
-// locale / state / scroll runs (run.spec.js) and the product's own e2e/*.spec.ts. Viewports: 360, 390, 768, 1280, 1440
-// (project.js → viewports; `--quick` / BABYSITTER_PROFILE=quick = 390 + 1440).
+// locale / state / scroll runs (run.spec.js), layout, forms, content and invariants. Viewports: 360, 390, 768, 1280,
+// 1440 (project.js → viewports; `--quick` / BABYSITTER_PROFILE=quick = 390 + 1440).
+//
+// 6.1.1 — ONLY BABYSITTER'S OWN SPECS, FROM THIS COPY OF THE TOOL.
+// Every project's testDir is this file's own folder (the running tool's playwright/), never the product: the product's
+// e2e/*.spec.ts (its journeys, which read .env, seed a database and submit forms) and a vendored older copy of the tool
+// (tools/claudes-babysitter, reached through e2e/babysitter.ts) are never loaded. Until 6.1.0 a "product" project ran
+// the product's specs that import ./babysitter in the same pass; the product runs those with its own runner.
 import { defineConfig } from "@playwright/test";
-import { existsSync, readdirSync } from "node:fs";
-import { availableParallelism, totalmem } from "node:os";
-import { resolve } from "node:path";
-import { loadConfig, ROOT, viewports } from "./project.js";
-import { classifySpecs, testMatchFor } from "../lib/product-specs.js";
+import * as PW from "@playwright/test";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadConfig, ROOT, STATE_DIR, viewports, TARGET } from "./project.js";
 import { engine, SETUP_SUFFIX, SITE_SUFFIX } from "../lib/engine.js";
+import { defaultWorkers } from "../lib/workers.js";
+import { installReadOnlyGuard } from "./guard.js";
+export const TOOL_TESTS = dirname(fileURLToPath(import.meta.url));
 const cfg = loadConfig();
 const schemes = cfg.colorSchemes?.length ? cfg.colorSchemes : ["light"];
-// the product's own journeys (e2e/*.spec.ts, scaffolded by `babysitter init`) run in the same pass
-const productE2E = resolve(ROOT, process.env.BABYSITTER_E2E_DIR || cfg.e2eDir || "e2e");
-// ONLY THE SPECS THAT ARE OURS.
-// A product that runs Playwright itself keeps its own specs in e2e/ against its own copy of
-// @playwright/test. Loading those into this project pulled a second copy of the runner into
-// the same process: Playwright stopped with "Requiring @playwright/test second time" and every
-// suite came out NOT RUN — the product's tests did not run either, so nothing was gained by
-// taking them. The project now matches exactly the files that import ./babysitter; the rest are
-// named in the summary (lib/product-specs.js → describeSpecs) so they are left out loudly.
-const productSpecs = classifySpecs(productE2E);
-const hasProductE2E = productSpecs.ours.length > 0;
-// workers scale with the machine: one Chrome per ~4 GB of RAM, at most 4, leaving two cores free; WORKERS overrides.
-// 5.8.1: one per 2.5 GB (up to 8) gave a 17 GB Mac six Chromes at ~700 MB each (DPR 2, 1440 wide) on top of the
-// editors, dev servers and agents the machine already ran — swap reached 15 GB and the disk filled.
-const workers = Number(process.env.WORKERS || Math.max(1, Math.min(4, availableParallelism() - 2, Math.floor(totalmem() / 4e9))));
+// 6.1.1: a target that is not this machine is read-only: every context of every worker is guarded (playwright/guard.js)
+// — this config is loaded by each worker before its specs, so the guard is in place before the first page opens
+if (TARGET.readOnly) installReadOnlyGuard(PW.chromium, { logFile: join(STATE_DIR, "readonly-blocked.log") });
+// workers: what the machine's free memory allows (lib/workers.js: min(cores − 2, free RAM / 1.2 GB, 3) locally); WORKERS
+// overrides. 5.8.1: six Chromes on a 17 GB Mac filled swap and the disk.
+const workers = Number(process.env.WORKERS || defaultWorkers());
 // 6.0.0: the page engine (default) — per viewport three projects: "<vp> · setup" (a fresh snapshot store), "<vp>" (the
 // page tests, page.spec.js: every suite's checks of a route on one load) and "<vp> · site-wide" (the rest of every
 // spec, run as the setup's teardown: after every page test of the viewport, reading what they collected). The classic
@@ -71,7 +70,8 @@ const webkitProjects = !WEBKIT || process.env.BABYSITTER_ONLY && process.env.BAB
     ...(ENGINE === "page" ? {} : { grep: /\bR1 / }),
 }];
 export default defineConfig({
-    testDir: ".",
+    // absolute: this copy of the tool's playwright/ — never the product's folder, never a vendored copy
+    testDir: TOOL_TESTS,
     // a page checked in several states / languages takes longer; the state and locale tests set their own budgets
     timeout: Number(process.env.TEST_TIMEOUT || 120_000),
     fullyParallel: true,
@@ -84,10 +84,11 @@ export default defineConfig({
         // express: a screenshot of whatever page the last check of a page test left open says nothing about the check
         // that failed (playwright/express.js)
         screenshot: ENGINE !== "classic" ? "off" : "only-on-failure",
+        // a read-only target: a service worker's own requests would bypass the guard's routes
+        ...(TARGET.readOnly ? { serviceWorkers: "block" } : {}),
     },
     projects: [
         ...toolProjects,
         ...webkitProjects,
-        ...(hasProductE2E ? [{ name: "product", testDir: productE2E, testMatch: testMatchFor(productSpecs.ours), use: { channel: CHANNEL, viewport: { width: 1440, height: 900 } } }] : []),
-    ],
+    ].map((p) => ({ ...p, testDir: TOOL_TESTS })),
 });
