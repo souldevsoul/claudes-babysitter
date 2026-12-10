@@ -432,7 +432,20 @@ test.describe("acceptance site-wide", () => {
                 const ctx = await ctxFor(browser, auth);
                 const page = await ctx.newPage();
                 await open(page, routes[0].path);
-                if (!(await a.chooseCurrency(page, code))) {
+                // 6.1.1: on a read-only target a switcher that saves the choice with a POST is aborted — the choice never
+                // applies, and every page "shows the other currency". Not a finding: said as not tested.
+                const sent = [];
+                const onReq = (q) => { if (!/^(GET|HEAD|OPTIONS)$/i.test(q.method())) sent.push(`${q.method()} ${new URL(q.url()).pathname}`); };
+                page.on("request", onReq);
+                const chosen = await a.chooseCurrency(page, code);
+                await page.waitForTimeout(300);
+                page.off("request", onReq);
+                if (TARGET.readOnly && sent.length) {
+                    notTested.push(`M1 ${code} (${auth ? "signed in" : "public"}): choosing it sends ${[...new Set(sent)].join(", ")}, which a read-only target aborts — the choice cannot apply`);
+                    await ctx.close();
+                    continue;
+                }
+                if (!chosen) {
                     out.push({ what: `could not pick ${code} in the currency switcher [M1]`, where: `header (${auth ? "signed in" : "public"})` });
                     await ctx.close();
                     continue;
@@ -449,6 +462,7 @@ test.describe("acceptance site-wide", () => {
         }
         if (notTested.length)
             test.info().annotations.push({ type: "not tested", description: notTested.join("\n") });
+        test.skip(!out.length && TARGET.readOnly && notTested.some((x) => /read-only target aborts/.test(x)), scope("M1", "the currency switcher saves the choice with a request a read-only target aborts"));
         // every finding is reported; one line per place
         hard(out);
     });
