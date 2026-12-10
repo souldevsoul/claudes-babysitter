@@ -9,6 +9,7 @@
 // The site-wide tests (the rest of each *.spec.js) run after every page test of their viewport and read that store.
 import { registerPages, syntheticGroup, containerState } from "./express.js";
 import { open } from "./load.js";
+import { FRAME } from "./frame.js";
 import * as SNAP from "./snapshots.js";
 import "./collectors.js";
 import * as babysitter from "./suites/babysitter.js";
@@ -32,6 +33,9 @@ if (NAMED.length) suites.splice(0, suites.length, ...suites.filter(([f]) => NAME
 const snapshot = (route) => async ({ page }, info) => {
     const status = await open(page, route.path);
     const fp = await page.evaluate(SNAP.FINGERPRINTS).catch(() => null);
+    // 6.1.1: the page frame (playwright/frame.js) — the template the state walk, 3.8 and R1 sample by
+    const frame = await page.evaluate(FRAME).catch(() => null);
+    if (fp && frame) { fp.frame = frame.key; fp.frameLabel = frame.label; }
     const st = containerState();
     if (st) st.fp = fp;
     const collected = await SNAP.runCollectors(page, route, info.project.name, false);

@@ -27,7 +27,8 @@ test.describe("invariants site-wide", () => {
         for (const route of ROUTES) {
             const g = await readOrOpen({ browser, info, route, name: "gaps", open, collect: (page) => I.gaps(page), storage: route.auth ? storageFor(route.role) : undefined, tally });
             const tpl = templateOf(route);
-            if (g && tpl) pages.push({ route: route.path, template: tpl, ...g, where: route.path });
+            // 6.1.1: grouped by page frame (g.frame) within the shell template, not by the shell alone
+            if (g && (tpl || g.frame)) pages.push({ route: route.path, template: tpl, ...g, where: route.path });
         }
         noteTally(info, tally);
         hard(D.templateGaps(pages, { tolerance: inv.gapTolerance ?? 4 }));

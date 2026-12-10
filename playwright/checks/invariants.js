@@ -1,5 +1,7 @@
 // 6.1.0 — the in-page half of the general invariants (decisions: lib/invariants.js). Each function measures one thing
 // on the page as it is and returns plain data; the ones marked "acts" click, type or navigate.
+import { FRAME } from "../frame.js";
+
 const describe = `(el) => (window.__uiDescribe ? window.__uiDescribe(el) : (el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + " \\"" + (el.textContent || "").trim().slice(0, 40) + "\\""))`;
 
 /** R2: the menus of the page and which items are lit */
@@ -20,51 +22,96 @@ export const menuItems = (page) => page.evaluate((describeSrc) => {
     if (!kind) continue;
     let u; try { u = new URL(a.getAttribute("href"), location.href); } catch { continue; }
     if (u.origin !== location.origin || u.hash && u.pathname === location.pathname) continue;
+    // 6.1.1: the logo / brand link is not a menu item (WALKTHRU: "walkthru" → / was asked to be lit on /): a link home
+    // that carries the logo (an image / svg), a home / logo / brand label or class
+    if ((u.pathname.replace(/\/+$/, "") || "/") === "/" && kind !== "footer" && (a.querySelector("img, svg, picture") || /\b(home|logo|brand)\b/i.test(`${a.getAttribute("aria-label") || ""} ${a.getAttribute("title") || ""}`) || /logo|brand/i.test(`${a.getAttribute("class") || ""} ${a.id || ""}`))) continue;
     const m = menus.get(kind) || menus.set(kind, []).get(kind);
     m.push({ path: u.pathname.replace(/\/+$/, "") || "/", label: (a.textContent || a.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 40), lit: lit(a), where: describe(a) });
   }
   return [...menus.entries()].map(([menu, items]) => ({ menu, items }));
 }, describe);
 
-/** R1 (acts): a header link followed from a scrolled page; on phones the page's own #anchors; a GET search form */
-export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 3 } = {}) {
+/** Waits until scrollY has not moved for `quiet` ms (smooth scrolling, restoration), at most `max` ms. */
+export async function scrollSettled(page, { quiet = 150, max = 2000 } = {}) {
+  await page.evaluate(({ quiet, max }) => new Promise((done) => {
+    const end = performance.now() + max;
+    let y = scrollY, since = performance.now();
+    const tick = () => {
+      const now = performance.now();
+      if (scrollY !== y) { y = scrollY; since = now; }
+      if (now - since >= quiet || now >= end) return done();
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), { quiet, max }).catch(() => { });
+}
+
+/**
+ * R1 (acts): header links followed from a scrolled page; on phones the page's own #anchors; a GET search form.
+ * 6.1.1: every distinct header / nav link (not only the first), at most `maxLinks`, each once per page template —
+ * `take(href)` says whether this page test takes the link (the page engine claims it per frame; null: every link);
+ * the links are followed in a chain (each from the bottom of the page the last one opened), so N links cost N
+ * navigations, not 2N. Measured after scrolling has settled (a smooth scroll read mid-way was a false alarm).
+ * Returns the navigations, and `capped` / `others` entries for what was left out.
+ */
+export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 3, maxLinks = 8, take = null } = {}) {
   const out = [];
   const base = page.url();
   const header = () => page.evaluate(() => { const h = document.querySelector("header"); if (!h) return 0; const cs = getComputedStyle(h); return /sticky|fixed/.test(cs.position) ? h.getBoundingClientRect().bottom : 0; });
-  // (a) a header link to another page, followed from the bottom of this one
-  const link = await page.evaluate(() => {
+  const links = await page.evaluate(() => {
     const here = location.pathname.replace(/\/+$/, "") || "/";
+    const seen = new Set(), list = [];
     for (const a of document.querySelectorAll("header a[href], nav a[href]")) {
       const r = a.getBoundingClientRect();
       if (!r.width || !r.height) continue;
       let u; try { u = new URL(a.getAttribute("href"), location.href); } catch { continue; }
-      if (u.origin !== location.origin || u.hash || (u.pathname.replace(/\/+$/, "") || "/") === here || /sign-?out|log-?out/i.test(u.pathname)) continue;
-      return { href: u.pathname + u.search, text: (a.textContent || "").trim().slice(0, 40) };
+      const path = u.pathname.replace(/\/+$/, "") || "/";
+      if (u.origin !== location.origin || u.hash || path === here || /sign-?out|log-?out/i.test(u.pathname)) continue;
+      const href = u.pathname + u.search;
+      if (seen.has(href)) continue;
+      seen.add(href);
+      list.push({ href, raw: a.getAttribute("href"), text: (a.textContent || a.getAttribute("aria-label") || "").trim().slice(0, 40) });
     }
-    return null;
+    return list;
   });
-  if (link) {
+  const mine = take ? links.filter((l) => take(l.href)) : links;
+  if (take && mine.length < links.length) out.push({ others: links.length - mine.length });
+  if (mine.length > maxLinks) out.push({ capped: mine.slice(maxLinks).map((l) => l.href) });
+  let at = base;
+  for (const link of mine.slice(0, maxLinks)) {
     try {
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-      await page.waitForTimeout(150);
-      const a = page.locator(`header a[href="${link.href}"], nav a[href="${link.href}"]`).first();
-      if (await a.isVisible().catch(() => false)) {
-        await Promise.all([page.waitForURL((u) => u.pathname !== new URL(base).pathname, { timeout: 8000 }).catch(() => { }), a.click({ timeout: 3000 })]);
-        await page.waitForLoadState("domcontentloaded").catch(() => { });
-        await page.waitForTimeout(400);
-        out.push({ kind: "header", from: route, to: link.href, scrollY: await page.evaluate(() => window.scrollY), header: await header(), where: `header link "${link.text}"` });
+      await scrollSettled(page, { quiet: 100, max: 1000 });
+      let a = page.locator(`header a[href="${link.raw}"], nav a[href="${link.raw}"]`).first();
+      if (!(await a.isVisible().catch(() => false))) {
+        // the page the last link opened has no such link: start again from this route
+        await page.goto(base, { waitUntil: "domcontentloaded" }).catch(() => { });
+        at = base;
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await scrollSettled(page, { quiet: 100, max: 1000 });
+        a = page.locator(`header a[href="${link.raw}"], nav a[href="${link.raw}"]`).first();
+        if (!(await a.isVisible().catch(() => false))) continue;
       }
+      const from = new URL(at).pathname;
+      await Promise.all([page.waitForURL((u) => u.pathname !== new URL(at).pathname, { timeout: 8000 }).catch(() => { }), a.click({ timeout: 3000 })]);
+      await page.waitForLoadState("domcontentloaded").catch(() => { });
+      await scrollSettled(page);
+      at = page.url();
+      out.push({ kind: "header", from, to: link.href, scrollY: await page.evaluate(() => window.scrollY), header: await header(), where: `header link "${link.text}"` });
     } catch (e) { out.push({ error: String(e) }); }
-    await page.goto(base, { waitUntil: "domcontentloaded" }).catch(() => { });
   }
+  if (at !== base) await page.goto(base, { waitUntil: "domcontentloaded" }).catch(() => { });
   // (b) phones: the page's own #anchor links land on their target, visible under the header
   if (phone) {
     const anchors = await page.evaluate((n) => [...document.querySelectorAll("a[href^='#'], a[href^='/#']")].filter((a) => { const r = a.getBoundingClientRect(); return r.width && r.height && a.getAttribute("href").length > 1 && (a.getAttribute("href").startsWith("#") || location.pathname === "/"); }).slice(0, n).map((a) => ({ href: a.getAttribute("href"), text: (a.textContent || "").trim().slice(0, 40), footer: !!a.closest("footer") })), maxAnchors);
     for (const an of anchors) {
       try {
         await page.evaluate(() => window.scrollTo(0, 0));
+        await scrollSettled(page, { quiet: 100, max: 1000 });
         await page.locator(`a[href="${an.href}"]`).first().click({ timeout: 3000 });
-        await page.waitForTimeout(700);
+        // 6.1.1: the smooth scroll to the anchor ends before the measurement (700 ms after the click caught it mid-way)
+        await page.waitForTimeout(100);
+        await scrollSettled(page);
         const id = decodeURIComponent(an.href.split("#")[1] || "");
         const target = await page.evaluate((id) => { const el = document.getElementById(id) || document.querySelector(`[name="${CSS.escape(id)}"]`); if (!el) return null; const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }, id);
         out.push({ kind: an.footer ? "footer" : "anchor", from: route, to: an.href, scrollY: await page.evaluate(() => window.scrollY), target, header: await header(), viewport: page.viewportSize()?.height, where: `link "${an.text}" (${an.href})` });
@@ -80,7 +127,7 @@ export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       await input.fill("test", { timeout: 2000 });
       await Promise.all([page.waitForURL((u) => u.href !== base, { timeout: 6000 }).catch(() => { }), input.press("Enter")]);
-      await page.waitForTimeout(400);
+      await scrollSettled(page);
       if (page.url() !== base) out.push({ kind: "form", from: route, to: new URL(page.url()).pathname + new URL(page.url()).search, scrollY: await page.evaluate(() => window.scrollY), header: await header(), where: "search form" });
     } catch (e) { out.push({ error: String(e) }); }
     await page.goto(base, { waitUntil: "domcontentloaded" }).catch(() => { });
@@ -100,8 +147,13 @@ export const squeezed = (page) => page.evaluate((describeSrc) => {
     if (!r.width || !r.height) continue;
     const cs = getComputedStyle(el);
     if (cs.writingMode !== "horizontal-tb" || /vertical/.test(cs.writingMode)) continue;
-    const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.2;
-    const lines = Math.round(r.height / lh);
+    // 6.1.1: the real line boxes of the text (a span stretched to its grid row — "01" in grid-cols-[3rem_1fr] —
+    // is tall, not wrapped: its height / line-height counted 6 lines for one)
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const tops = new Set();
+    for (const rc of range.getClientRects()) if (rc.width > 0 && rc.height > 0) tops.add(Math.round(rc.top));
+    const lines = tops.size;
     if (lines < 2) continue;
     // only text a row squeezes: a flex / grid parent laid out in a row
     const p = el.parentElement && getComputedStyle(el.parentElement);
@@ -128,6 +180,11 @@ export async function glyphCover(page, { max = 12 } = {}) {
       const top = document.elementFromPoint(x, y);
       if (!top || top === el || el.contains(top) || top.contains(el)) continue;
       if (!painted(top) || getComputedStyle(top).pointerEvents === "none" && parseFloat(getComputedStyle(top).opacity) < 0.05) continue;
+      // 6.1.1: a fixed / sticky overlay layer other than the header (cookie banner, toast, chat bubble) floats over the
+      // page by design — the reader closes it or scrolls; a header painted over text stays a finding
+      let layer = null;
+      for (let e = top; e && e !== document.body && e !== document.documentElement; e = e.parentElement) { const p = getComputedStyle(e).position; if (p === "fixed" || p === "sticky") { layer = e; break; } }
+      if (layer && !layer.matches("header, [role=banner]") && !layer.closest("header, [role=banner]") && !el.closest("[role=dialog], dialog")) continue;
       el.setAttribute("data-bs-r7", String(i++));
       out.push({ id: i - 1, text: el.textContent.trim().slice(0, 50), cover: describe(top), where: describe(el), box: { x: Math.max(0, r.left), y: Math.max(0, r.top), width: Math.min(r.width, innerWidth - Math.max(0, r.left)), height: Math.min(r.height, innerHeight - Math.max(0, r.top)) } });
     }
@@ -150,7 +207,12 @@ export async function glyphCover(page, { max = 12 } = {}) {
   return res;
 }
 
-/** R8: lists whose rows end in a control */
+/**
+ * R8: lists whose rows end in a control. 6.1.1 (WALKTHRU): only a control that TRAILS a row with content of its own
+ * — a list whose items are themselves the links (a footer's legal list with a "Manage cookies" button among the links,
+ * a table of contents whose links wrap, accordion rows whose trigger is the row) is not such a list; and the controls
+ * are compared by kind and style (fill, border, radius, font), not by height (a label that wraps is not another style).
+ */
 export const trailing = (page) => page.evaluate((describeSrc) => {
   const describe = eval(describeSrc);
   const out = [];
@@ -160,27 +222,35 @@ export const trailing = (page) => page.evaluate((describeSrc) => {
     const kids = [...p.children];
     if (kids.length >= 3 && kids.every((k) => k.className && k.className === kids[0].className && k.tagName === kids[0].tagName)) lists.push(p);
   }
+  const norm = (t) => String(t || "").replace(/\s+/g, " ").trim();
   for (const l of new Set(lists)) {
     const rows = [...l.children].filter((r) => r.getBoundingClientRect().height > 0);
     if (rows.length < 2) continue;
+    let selfRows = 0;
     const controls = rows.map((r) => {
       const cs = [...r.querySelectorAll("a[href], button, [role=button]")].filter((x) => x.getBoundingClientRect().width > 0);
       const last = cs[cs.length - 1];
       if (!last) return null;
       const rr = r.getBoundingClientRect(), lr = last.getBoundingClientRect();
+      // the row IS the control: nothing but its label, or the control fills the row
+      const own = norm(r.innerText).replace(norm(last.innerText || last.getAttribute("aria-label")), "").replace(/[\s·•|,]+/g, "");
+      if (own.length < 2 || (lr.width * lr.height) / Math.max(1, rr.width * rr.height) > 0.6) { selfRows++; return null; }
       // trailing: at the row's end (right edge, or the bottom of a card)
       if (rr.right - lr.right > 48 && rr.bottom - lr.bottom > 48) return null;
       const s = getComputedStyle(last);
-      const bg = s.backgroundColor, border = parseFloat(s.borderTopWidth) > 0;
-      const kind = (bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(bg)) ? "filled button" : border ? "outlined button" : last.querySelector("svg") && !last.textContent.trim() ? "icon" : "text link";
-      return { kind, height: Math.round(lr.height), width: Math.round(lr.width), style: `${bg} r${parseFloat(s.borderTopLeftRadius)} ${s.fontWeight}` };
+      const bg = s.backgroundColor, bw = parseFloat(s.borderTopWidth) || 0;
+      const filled = bg && !/rgba\(0, 0, 0, 0\)|transparent/.test(bg);
+      const kind = filled ? "filled button" : bw > 0 ? "outlined button" : last.querySelector("svg") && !last.textContent.trim() ? "icon" : "text link";
+      return { kind, height: Math.round(lr.height), width: Math.round(lr.width), style: `${filled ? bg : "no fill"} border ${bw}${bw ? ` ${s.borderTopColor}` : ""} r${parseFloat(s.borderTopLeftRadius) || 0} ${s.fontWeight} ${s.fontSize}` };
     });
+    // a list whose items are themselves the controls has no trailing controls to compare
+    if (selfRows >= rows.length / 2) continue;
     if (controls.filter(Boolean).length >= 2 && controls.filter(Boolean).length >= rows.length * 0.6) out.push({ where: describe(l), controls: controls.filter(Boolean) });
   }
   return out.slice(0, 20);
 }, describe);
 
-/** R11: header → first content and first section → next gaps */
+/** R11: header → first content and first section → next gaps; 6.1.1: and the page frame (playwright/frame.js) */
 export const gaps = (page) => page.evaluate(() => {
   const header = document.querySelector("body > header, header[role=banner], body > div > header, header");
   const main = document.querySelector("main") || document.body;
@@ -194,7 +264,7 @@ export const gaps = (page) => page.evaluate(() => {
     headerGap: hb != null && firstText != null ? firstText - hb : null,
     heroGap: first && second ? doc(second) - (doc(first) + first.height) : null,
   };
-});
+}).then(async (g) => ({ ...g, frame: await page.evaluate(FRAME).catch(() => null) }));
 
 /** R13 (acts): type a date into each date field, read it back after the change settles */
 export async function dateTrip(page, { max = 3 } = {}) {
@@ -224,9 +294,17 @@ export const authBox = (page) => page.evaluate(() => {
     if ((cs.backgroundColor && !/rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor) && el.getBoundingClientRect().width < innerWidth - 2) || parseFloat(cs.borderTopWidth) > 0 || cs.boxShadow !== "none") { card = el; break; }
   }
   const r = card.getBoundingClientRect();
+  // 6.1.1: another cell of the page's layout grid stacked ABOVE the form (a phone stacking the intro column over a
+  // sign-up form) puts the form lower by design; tops are compared only between pages that stack alike
+  let stacked = false;
+  for (let el = card; el && el.parentElement && !el.matches("main, body"); el = el.parentElement) {
+    const par = el.parentElement, pcs = getComputedStyle(par);
+    if (!/grid/.test(pcs.display) && !(/flex/.test(pcs.display) && /wrap/.test(pcs.flexWrap) && !/column/.test(pcs.flexDirection))) continue;
+    if ([...par.children].some((s) => s !== el && !s.contains(card) && (() => { const b = s.getBoundingClientRect(); return b.height > 8 && b.bottom <= r.top + 1 && b.right > r.left && b.left < r.right && (s.innerText || "").trim().length > 0; })())) { stacked = true; break; }
+  }
   // one column: nothing else of similar height beside the card
   const single = ![...document.querySelectorAll("main *, body > div *")].some((x) => { const b = x.getBoundingClientRect(); return !card.contains(x) && !x.contains(card) && b.height > r.height * 0.6 && (b.left >= r.right || b.right <= r.left) && b.width > 120; });
-  return { left: r.left, right: innerWidth - r.right, width: r.width, top: r.top + scrollY, single, where: window.__uiDescribe ? window.__uiDescribe(card) : "form" };
+  return { left: r.left, right: innerWidth - r.right, width: r.width, top: r.top + scrollY, single, stacked, where: window.__uiDescribe ? window.__uiDescribe(card) : "form" };
 });
 
 /** R15: counters next to the lists they count */
@@ -252,10 +330,19 @@ export const counters = (page) => page.evaluate(() => {
   return out.slice(0, 20);
 });
 
-/** R5: the pricing cards of a page (their text) */
-export const pricingCards = (page) => page.evaluate(() => [...document.querySelectorAll("main [class*=card i], main article, main li")]
-  .map((el) => ({ text: (el.innerText || "").replace(/\s+/g, " ").slice(0, 300), name: (el.querySelector("h2, h3, h4")?.textContent || "").trim().slice(0, 40), where: window.__uiDescribe ? window.__uiDescribe(el) : "card" }))
-  .filter((c) => /credits?\b/i.test(c.text) && /[$€£]\s?\d/.test(c.text)).slice(0, 12));
+/**
+ * R5: the pricing cards of a page (their text). 6.1.1: a card is one of a row of same-shaped siblings (same tag and
+ * class) and holds no other card — a group of services under a heading ("When you move" around two priced items)
+ * is not a card of its own.
+ */
+export const pricingCards = (page) => page.evaluate(() => {
+  const money = (el) => { const t = el.innerText || ""; return /credits?\b/i.test(t) && /[$€£]\s?\d/.test(t); };
+  const all = [...document.querySelectorAll("main [class*=card i], main article, main li")].filter((el) => !(el instanceof SVGElement) && money(el));
+  const shaped = (el) => [...(el.parentElement?.children || [])].some((s) => s !== el && s.tagName === el.tagName && s.getAttribute("class") === el.getAttribute("class"));
+  return all.filter((el) => shaped(el) && !all.some((o) => o !== el && el.contains(o)))
+    .map((el) => ({ text: (el.innerText || "").replace(/\s+/g, " ").slice(0, 300), name: (el.querySelector("h2, h3, h4")?.textContent || "").trim().slice(0, 40), where: window.__uiDescribe ? window.__uiDescribe(el) : "card" }))
+    .slice(0, 12);
+});
 /** R5: a rate the page states (the page's whole text) */
 export const pageText = (page) => page.evaluate(() => (document.body.innerText || "").slice(0, 20000));
 

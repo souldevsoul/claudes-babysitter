@@ -143,6 +143,10 @@ try {
     ["R13 a typed date back as the day before", D.dateRoundTrip([{ typed: "2026-03-15", back: "2026-03-14", where: "x" }]), D.dateRoundTrip([{ typed: "2026-03-15", back: "2026-03-15", where: "x" }])],
     ["R14 an off-centre form; another auth layout", D.authGeometry([{ route: "/signin", left: 200, right: 400, width: 400, top: 120, single: true }, { route: "/signup", left: 300, right: 300, width: 560, top: 300, single: true }]), D.authGeometry([{ route: "/signin", left: 300, right: 300, width: 400, top: 120, single: true }, { route: "/signup", left: 301, right: 300, width: 400, top: 121, single: true }])],
     ["R15 a counter that does not count", D.counterDecision([{ claim: "Jobs (3)", count: 3, items: 2, paged: false }]), D.counterDecision([{ claim: "Jobs (3)", count: 3, items: 3, paged: false }, { claim: "Jobs (30)", count: 30, items: 10, paged: true }])],
+    // 6.1.1 (WALKTHRU false alarms): one style at two heights; one shell, two frames; a stacked intro column on a phone
+    ["R8 6.1.1: two styles, not two heights", D.trailingControls([{ where: "ul", controls: [{ kind: "filled button", height: 40, style: "#123 r8" }, { kind: "filled button", height: 40, style: "#123 r0" }] }]), D.trailingControls([{ where: "faq", controls: [{ kind: "text link", height: 92, style: "s" }, { kind: "text link", height: 76, style: "s" }] }])],
+    ["R11 6.1.1: frames within one shell", D.templateGaps([{ route: "/a", template: "T", frame: { key: "legal" }, headerGap: 51 }, { route: "/b", template: "T", frame: { key: "legal" }, headerGap: 51 }, { route: "/c", template: "T", frame: { key: "legal" }, headerGap: 115 }]), D.templateGaps([{ route: "/", template: "T", frame: { key: "hero" }, headerGap: 56 }, { route: "/pricing", template: "T", frame: { key: "page" }, headerGap: 136 }, { route: "/terms", template: "T", frame: { key: "legal" }, headerGap: 51 }, { route: "/privacy", template: "T", frame: { key: "legal" }, headerGap: 51 }])],
+    ["R14 6.1.1: a stacked intro column above the form is not another layout; tops differ between unstacked pages", D.authGeometry([{ route: "/signin", left: 100, right: 860, width: 479, top: 345, single: false, stacked: false }, { route: "/signup", left: 860, right: 100, width: 479, top: 128, single: false, stacked: false }]), D.authGeometry([{ route: "/signin", left: 20, right: 20, width: 350, top: 300, single: true, stacked: false }, { route: "/signup", left: 20, right: 20, width: 350, top: 1019, single: true, stacked: true }])],
     ["R16 a block 8 px off its container's edge", D.edgeDiscipline([{ kind: "offset", px: 8, where: "ul" }]), D.edgeDiscipline([{ kind: "offset", px: 1, where: "ul" }, { kind: "poke", px: 40, where: "figure" }])],
   ];
   for (const [name, bad, good] of LISTS) await t(name, () => { assert.ok(bad.length > 0, "fires on the defect"); assert.deepEqual(good, [], "silent on the clean case"); });
@@ -165,6 +169,8 @@ try {
     const packs = D.packsFromCards([{ text: "Starter 100 credits $10", name: "Starter" }, { text: "Pro 90 credits $20", name: "Pro" }]);
     assert.equal(packs.length, 2);
     assert.ok(moneySanity(packs).some((f) => f.kind === "fewer"));
+    // 6.1.1: a price and a credit count are never one number ("€35 350 credits" was read as 35350 credits)
+    assert.deepEqual(D.packsFromCards([{ text: "Moving out €35 350 credits" }, { text: "Something happened €150 1,650 credits +10% bonus" }, { text: "10 000 credits €900" }]).map((p) => [p.price, p.credits]), [[35, 350], [150, 1650], [900, 10000]]);
   });
 
   /* doctor: the config against the app */
