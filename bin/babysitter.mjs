@@ -138,8 +138,8 @@ switch (cmd) {
     }
     const f = freshness(repo, cfg);
     if (f.fresh) { console.error(`babysitter gate: runtime results are fresh (${f.why})`); process.exit(0); }
-    const mode = cfg.gate?.freshness ?? "block";
-    console.error(`babysitter gate: runtime results are STALE — ${f.why}.\n  Run: ${f.command}${mode === "block" ? "\n  (gate.freshness: \"warn\" lets the push through with this message)" : ""}`);
+    const mode = cfg.gate?.freshness ?? "warn"; // 6.1.0: warns until the owner switches it to "block"
+    console.error(`babysitter gate: runtime results are STALE — ${f.why}.\n  Run: ${f.command}${mode === "block" ? "\n  (gate.freshness: \"warn\" lets the push through with this message)" : "\n  (the push goes through: gate.freshness is \"warn\" — \"block\" makes stale results stop the push)"}`);
     process.exit(mode === "block" ? 1 : 0);
   }
   case "structure": {
