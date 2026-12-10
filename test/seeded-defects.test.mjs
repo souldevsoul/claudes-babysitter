@@ -89,6 +89,29 @@ try {
       assert.deepEqual(ids(fs), [id], fs.map((f) => `[${f.id}] ${f.what}`).join("\n"));
     });
   }
+  await t("R17 footer.audience public: a signed-in page in the footer, a public page missing from it", () => {
+    const files = { ...CLEAN };
+    const cfg = JSON.parse(files["babysitter.config.json"]);
+    files["babysitter.config.json"] = JSON.stringify({ ...cfg, footer: { audience: "public", omit: ["^/signin$"] } });
+    // the account page belongs in the account menu, the public pricing page in the footer
+    files["components/user-menu.tsx"] = CLEAN["components/user-menu.tsx"].replace("</div>", `<Link href="/account">Account</Link></div>`);
+    files["components/site-footer.tsx"] = CLEAN["components/site-footer.tsx"].replace(`<Link href="/account">Account</Link>`, `<Link href="/pricing">Pricing</Link>`);
+    assert.deepEqual(ids(structure(files)), [], structure(files).map((f) => f.what).join("\n"));
+    files["components/site-footer.tsx"] = CLEAN["components/site-footer.tsx"];
+    files["components/user-menu.tsx"] = CLEAN["components/user-menu.tsx"];
+    const fs = structure(files);
+    assert.deepEqual(ids(fs), ["R17"]);
+    assert.ok(fs.some((f) => /\/account, a signed-in page/.test(f.what)) && fs.some((f) => /\/pricing is a public page/.test(f.what)), fs.map((f) => f.what).join("\n"));
+  });
+  await t("R18 content.selfWords: the product calling itself a declared word", () => {
+    const files = { ...CLEAN };
+    const cfg = JSON.parse(files["babysitter.config.json"]);
+    files["babysitter.config.json"] = JSON.stringify({ ...cfg, content: { selfWords: ["platform"] } });
+    files["app/terms/page.tsx"] = page("Terms", "<p>Payments go through the Stripe platform.</p>");
+    assert.deepEqual(ids(structure(files)), []);
+    files["app/terms/page.tsx"] = page("Terms", "<p>Our platform connects you with specialists.</p>");
+    assert.deepEqual(ids(structure(files)), ["R18"]);
+  });
   await t("structure.skip turns a rule off", () => {
     const files = seed({ "app/(app)/orphan/page.tsx": page("Orphan") });
     const cfg = JSON.parse(files["babysitter.config.json"]);
@@ -123,6 +146,20 @@ try {
     ["R16 a block 8 px off its container's edge", D.edgeDiscipline([{ kind: "offset", px: 8, where: "ul" }]), D.edgeDiscipline([{ kind: "offset", px: 1, where: "ul" }, { kind: "poke", px: 40, where: "figure" }])],
   ];
   for (const [name, bad, good] of LISTS) await t(name, () => { assert.ok(bad.length > 0, "fires on the defect"); assert.deepEqual(good, [], "silent on the clean case"); });
+  const S = await import("../lib/choices.js");
+  const CHOICES = [
+    ["S1 card columns", S.cardColumns([{ cols: 2, inDialog: false, where: "g" }, { cols: 3, inDialog: true, where: "d" }], { phone: 1, dialog: 1 }), S.cardColumns([{ cols: 1, inDialog: false }, { cols: 1, inDialog: true }], { phone: 1, dialog: 1 })],
+    ["S2 phone tables declared", S.phoneTables([{ mode: "scroll", where: "t" }], "stacked"), S.phoneTables([{ mode: "stacked" }], "stacked")],
+    ["S2 phone tables undeclared: two ways on a page; a table wider than the screen", [...S.phoneTables([{ mode: "scroll", where: "a" }, { mode: "stacked", where: "b" }]), ...S.phoneTables([{ mode: "overflow", where: "c" }])], S.phoneTables([{ mode: "scroll" }, { mode: "scroll" }, { mode: "fits" }])],
+    ["S3 primary button width", S.phonePrimary([{ width: 120, available: 342, where: "b" }], { width: "full" }), S.phonePrimary([{ width: 342, available: 342 }, { width: 420, available: 700 }], { width: "full", maxWidth: 420 })],
+    ["S4 card rows level", S.cardSlots([{ where: "g", cards: [[0, 40, 80], [0, 64, 104]] }]), S.cardSlots([{ where: "g", cards: [[0, 40, 80], [0, 41, 80]] }])],
+    ["S5 section intro", [...S.sectionIntro([{ place: "below" }, { place: "beside", where: "s" }]), ...S.sectionIntro([{ place: "beside", where: "s" }], "below")], S.sectionIntro([{ place: "below" }, { place: "below" }])],
+    ["S6 cell vertical alignment", [...S.cellVAlign([{ where: "t", cells: [{ place: "top" }, { place: "middle" }] }]), ...S.cellVAlign([{ where: "t", cells: [{ place: "top" }] }], "middle")], S.cellVAlign([{ where: "t", cells: [{ place: "middle" }, { place: "middle" }] }], "middle")],
+    ["S7 figure over caption", [...S.figureCaption([{ where: "g", figures: [{ place: "start" }, { place: "center" }] }]), ...S.figureCaption([{ where: "g", figures: [{ place: "center" }] }], "start")], S.figureCaption([{ where: "g", figures: [{ place: "center" }, { place: "center" }] }])],
+    ["S8 menu order", S.menuOrder([{ menu: "burger", labels: ["Home", "Settings", "Currency"] }], ["Currency", "Settings"]), S.menuOrder([{ menu: "burger", labels: ["Home", "Currency", "Settings"] }], ["Currency", "Settings"])],
+    ["6.4 small text with negative letter-spacing", S.smallTracking([{ size: 12, spacingEm: -0.02, text: "credits", where: "x" }]), S.smallTracking([{ size: 12, spacingEm: 0.01, text: "credits" }, { size: 40, spacingEm: -0.03, text: "1,250" }])],
+  ];
+  for (const [name, bad, good] of CHOICES) await t(name, () => { assert.ok(bad.length > 0, "fires on the defect"); assert.deepEqual(good, [], "silent on the clean case"); });
   await t("R5 on rendered cards: packs read from the cards' text", async () => {
     const { moneySanity } = await import("../lib/structure.js");
     const packs = D.packsFromCards([{ text: "Starter 100 credits $10", name: "Starter" }, { text: "Pro 90 credits $20", name: "Pro" }]);

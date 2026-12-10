@@ -232,7 +232,7 @@ if (!changed) {
 // change; N copy findings elsewhere on the site") — never a bare "clean" while the site has them.
 const elsewhere = { count: 0, command: null, unread: [] };
 const crossNew = [];
-const SITE_IDS = new Set(["CT1", "CT15", "CT19", "CT20", "CT21", "CT22", "CT23", "CT27", "CT31", "F5", "M3", "R2", "R3", "R4", "R5", "R9", "R10", "R12", "R13"]);
+const SITE_IDS = new Set(["CT1", "CT15", "CT19", "CT20", "CT21", "CT22", "CT23", "CT27", "CT31", "F5", "M3", "R2", "R3", "R4", "R5", "R9", "R10", "R12", "R13", "R17", "R18"]);
 const RUN = existsSync(join(repo, "node_modules/claudes-babysitter/bin/babysitter.mjs")) ? "npx --no babysitter" : `node ${join(here, "babysitter.mjs")}`;
 if (cfg.content !== false) {
   const { lintContent, lintFileText, isJsxFile, messageFileInfo, isCodeCopySource } = await import("../lib/content-lint.js");

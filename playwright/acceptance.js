@@ -161,7 +161,11 @@ export function legalOrderFindings(links = [], acc = DEFAULTS) {
         if (!max || l.rank > max.rank) max = l;
     }
     const ci = legal.findIndex((l) => l.group === "cookies"), mi = legal.findIndex((l) => l.group === "cookie-settings");
-    if (acc.footerManageCookies) {
+    // 6.1.0: footerManageCookies "required" (= true) | "forbidden" (the product keeps it on the Cookie Policy page only)
+    // | "either" (= false)
+    const fmc = acc.footerManageCookies === true ? "required" : acc.footerManageCookies === false ? "either" : acc.footerManageCookies;
+    if (fmc === "forbidden" && mi >= 0) out.push({ what: '"Manage cookies" is in the footer — acceptance.footerManageCookies "forbidden": the product keeps it on the Cookie Policy page [F1]', ...at(legal[mi]) });
+    if (fmc === "required") {
         if (ci < 0) out.push({ what: "footer has no Cookie Policy link [F1, BQA 6]", where: "footer" });
         if (mi < 0) out.push({ what: 'footer has no "Manage cookies" — it goes right after Cookie Policy [F1, BQA 6/7]', where: "footer" });
         else if (ci >= 0 && mi !== ci + 1) out.push({ what: '"Manage cookies" does not follow Cookie Policy directly [F1, BQA 6]', ...at(legal[mi]) });

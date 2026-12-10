@@ -602,7 +602,7 @@ function lowContrast(f, msgs, kind) {
  *        within 2 s (toast, inline message, aria-live, a new page). Sign-in/up and Server-Action forms are not
  *        faked as successful: their real answer cannot be imitated.
  */
-export async function submitOutcomes(page, { failStatus = 500 } = {}) {
+export async function submitOutcomes(page, { failStatus = 500, clearPasswords = false } = {}) {
   const out = [], na = [];
   const url = page.url();
   const forms = (await describeForms(page)).filter((f) => !skipForm(f) && !f.payment && !f.destructive);
@@ -654,7 +654,11 @@ export async function submitOutcomes(page, { failStatus = 500 } = {}) {
         if (lost.length) out.push({ id: "FM3", what: `${formName(f)}: after a failed submit ${lost.map((x) => `"${x.label || x.role}"`).join(", ")} ${lost.length > 1 ? "are" : "is"} emptied — keep what the user typed when the request fails${action ? " (Server Action: return the error as data instead of throwing, keep the form mounted)" : ""} [FM3, form-reset-on-error]`, where: f.where, selector: f.selector });
         if (o && o.success.length) out.push({ id: "FM4", what: `${formName(f)} shows "${o.success[0]}" although the request failed (${failStatus}) — show success only after the server confirms [FM4, submit-feedback]`, where: f.where, selector: f.selector });
         else if (o && !o.errors.length && !o.invalid && !o.lines.length) out.push({ id: "FM3", what: `${formName(f)}: the request failed (${failStatus}) and the page says nothing — show an error next to the form and keep the values [FM3/FM4, submit-feedback]`, where: f.where, selector: f.selector });
-        if (f.kind === "signin") {
+        // 6.1.0: forms.clearPasswordsOnError — the product empties every password field after any failed submit
+        // (change password, sign-up, delete account), not only on sign-in
+        const kept = clearPasswords ? f.fields.filter((x) => x.role === "password" && now[x.id]) : [];
+        if (kept.length) out.push({ id: "FM3", what: `${formName(f)}: after a failed submit ${kept.length} password field(s) still hold what was typed — forms.clearPasswordsOnError: empty them, keep the other fields [FM3]`, where: kept[0].where, selector: kept[0].selector });
+        else if (f.kind === "signin") {
           const pw = f.fields.find((x) => x.role === "password");
           if (pw && now[pw.id]) out.push({ id: "FM3", soft: true, what: `${formName(f)}: after a failed sign-in the password is still filled — clear the password, keep the email [FM3, playfix/orbit/praxis]`, where: pw.where, selector: pw.selector });
         }
