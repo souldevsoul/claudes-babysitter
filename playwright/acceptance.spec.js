@@ -8,7 +8,7 @@ import * as c from "./checks.js";
 import * as a from "./acceptance.js";
 import * as stg from "./checks/stage.js";
 import { resolveStage } from "../lib/stage.js";
-import { loadConfig, loadRoutes, STORAGE, STATE_DIR, storageFor } from "./project.js";
+import { loadConfig, loadRoutes, STORAGE, STATE_DIR, storageFor, ROOT } from "./project.js";
 import { resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { scope, config, setup, decision } from "./skip.js";
@@ -179,6 +179,8 @@ test.describe("acceptance site-wide", () => {
     });
     test("C2 Analytics / Marketing cookies are offered only when such scripts load [BQA 7]", async ({ browser }) => {
         test.skip(!on("C2"), why("C2"));
+        // the product shows the standard categories by choice (acceptance.cookieCategories: "standard"); C1 checks them
+        test.skip(acc.cookieCategories === "standard", config("C2", 'acceptance.cookieCategories is "standard": Analytics and Marketing are offered by design'));
         test.setTimeout(60_000 + PUBLIC.length * 10_000);
         const ctx = await ctxFor(browser, false);
         const page = await ctx.newPage();
@@ -381,6 +383,18 @@ test.describe("acceptance site-wide", () => {
             }
         }
         noteTally(test.info(), tally);
+        // 6.1.0: not only the crawled routes' links — every internal link the source declares (header, footer, menus
+        // and pages the crawl did not reach), dynamic segments left out
+        if (acc.d1SourceLinks !== false) {
+            try {
+                const { buildSite } = await import("../lib/content-site.js");
+                const site = buildSite(ROOT, { cfg });
+                for (const l of site.links) {
+                    const p = String(l.dest || l.path || "").split("#")[0].split("?")[0];
+                    if (p.startsWith("/") && !/[\[{$:]/.test(p) && !/log-?out|sign-?out|\/api\//i.test(p) && !links.has(p)) links.set(p, l.where);
+                }
+            } catch { }
+        }
         const dead = [];
         for (const [path, from] of links) {
             const res = await request.get(path, { maxRedirects: 5, failOnStatusCode: false }).catch(() => null);

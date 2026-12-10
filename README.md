@@ -59,7 +59,9 @@ npm run babysitter -- triage                           # Jev orders the last run
 npm run babysitter -- fix-plan                         # the last run's findings grouped by cause, with files to change (--format agent: the fragments)
 npm run babysitter -- update                           # re-vendor the latest release; keeps babysitter.config.json and .babysitter/
 npm run babysitter -- version-check                    # this copy vs the latest release: minor behind warns, major behind fails
-npm run babysitter -- doctor                           # what is wired (hooks, CI, config) + the version check
+npm run babysitter -- doctor                           # what is wired (hooks, CI, config), the config against the app, freshness, version
+npm run babysitter -- structure                        # the site's structure from the source: menus, legal set, facts, labels (docs/structure.md)
+npm run babysitter -- gate                             # the push gate: M1 A5 2.25 CT10 B4 in a browser + fresh runtime results
 ```
 
 > Use `npm run babysitter`, not a bare `npx babysitter`. The tool is vendored, not an npm dependency, so `npx babysitter` would download an unrelated package with that name from the registry.
@@ -116,6 +118,30 @@ reaches and compares it with the customer's: the same words (≥ 80%), no role n
 here?" to the customer sign-up fail. Guildhall's `/signin?role=specialist` — the customer sign-in word for word — fails
 on all four. Settings: `forms.roleAuth` (role words, door words and selectors, explicit routes, threshold).
 Details: [`CHANGELOG.md`](CHANGELOG.md).
+
+## What changed in 6.1.0 (the site's structure, invariants, the push gate)
+
+A tester's 144 cards on five products (docs/coverage-tester-cards.md: each card → the rule or setting that closes it,
+or why it cannot be automated). New, all comparing a product with **itself** — never with another product, never with
+a particular look:
+
+- **the site's structure from the source** ([docs/structure.md](docs/structure.md), `babysitter structure`, with the
+  copy rules in `check` / hooks / CI): R2 every signed-in page in a menu and one destination per menu, R3 Payment and
+  Cancellation policies under "Legal" when the site sells, R4 one fact one value (`facts:`, the pricing source), R5
+  packs that add up, R9 a short-balance message with a Top-up link, R10 one label one destination, R12 the account
+  doors never 404, R13 one time zone and no UTC round trip of a typed date;
+- **invariants in the browser** ([docs/invariants.md](docs/invariants.md)): R1 a page opens at its top after any
+  navigation, R2 one lit menu item, R6 nothing squeezed to one character per line at 360 px, R7 nothing painted over
+  text (and at 1024 px), R8 a list's controls alike and a few button styles, R11 one gap per template, R14 one centred
+  auth layout, R15 counters that count, R16 one start edge per container;
+- **`facts:` and `terms:`** registries; an optional LLM pass (off by default) reads facts stated as conditions — soft
+  findings with the quoted sentence;
+- **`doctor`** checks the config against the app (routes, roles, currencies, facts, terms, menus);
+- **the gate**: `babysitter gate` on pre-push and in CI — M1, A5, 2.25, CT10, B4 in a browser on the changed routes,
+  then the freshness gate (runtime results must be about the code being pushed); the Stop hook says when they are
+  stale;
+- **settings for the product's own choices** (footer anchors, cookie categories, figure alignment, button styles,
+  bundle rounding) and their defaults: [docs/invariants.md#owner-defaults](docs/invariants.md#owner-defaults).
 
 ## What changed in 6.0.0 (one load per page: the page engine)
 

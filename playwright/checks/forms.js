@@ -843,6 +843,10 @@ export const creditsUpFront = async (page) => (await lib(page), page.evaluate(()
     if (price <= balance) continue;
     const off = b.disabled || b.getAttribute("aria-disabled") === "true";
     const reason = /insufficient|not enough|top ?up|add credits|buy (more )?credits|need \d|low balance|недостаточно/i.test(text(box || b) + " " + (b.getAttribute("title") || "") + " " + (b.getAttribute("aria-describedby") ? (document.getElementById(b.getAttribute("aria-describedby"))?.textContent || "") : ""));
+    // 6.1.0 (R9): a note that says the balance is short offers the way out — a Top up link or button next to it
+    const scopeEl = (box || b).parentElement || box || b;
+    const topUp = Array.from(scopeEl.querySelectorAll("a[href], button, [role=button]")).some((x) => x !== b && B.vis(x) && /top ?up|add credits|buy (more )?credits|recharge|пополн/i.test(text(x) + " " + (x.getAttribute("href") || "")));
+    if (reason && !topUp) out.push({ id: "FM6", what: `"${label.slice(0, 40)}" costs ${price} credits, the balance is ${balance}: the page says so, but offers no Top up link next to it [FM6, R9]`, where: B.where(b), selector: B.selector(b) });
     if (!reason) out.push({ id: "FM6", what: `"${label.slice(0, 40)}" costs ${price} credits, the balance is ${balance}, and nothing says so before the click${off ? " (the button is disabled without a reason)" : ""} — show "Not enough credits (need ${price}, you have ${balance}) · Top up" next to it and disable the action [FM6, late-insufficient-credits-warning]`, where: B.where(b), selector: B.selector(b) });
   }
   return out;

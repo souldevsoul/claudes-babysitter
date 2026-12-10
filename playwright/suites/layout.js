@@ -84,7 +84,7 @@ export function registerRoutes() {
             });
             test("2.7/2.4 near-miss alignment (2–12 px): stacked siblings, side-by-side columns, form fields and labels; table headers over their values [alignment table-layout]", async ({ page }) => {
                 await open(page, r);
-                const a = await L.alignment(page);
+                const a = await L.alignment(page, { figureAlign: lay.tableFigureAlign || "right" });
                 soft(a.soft, "near-miss alignment");
                 hard(a.hard);
             });
@@ -159,7 +159,7 @@ export function registerRoutes() {
                 await open(page, r);
                 // 5.5.0 (Compass 34ebhu, rqgkrl, 9rkp6z): a range that fits in one currency breaks in another — 2.5 after each switch
                 const ranges = [];
-                const m = await L.moneyFormat(page, Number(lay.maxCurrencies ?? 8), { rateDecimals: Number(lay.rateDecimals ?? 4), each: async (code) => { for (const f of await Rh.rangeSplit(page))
+                const m = await L.moneyFormat(page, Number(lay.maxCurrencies ?? 8), { rateDecimals: Number(lay.rateDecimals ?? 4), bundleTolerance: cfg.money?.bundleTolerance ?? null, each: async (code) => { for (const f of await Rh.rangeSplit(page))
                         if (!ranges.some((g) => g.where === f.where)) ranges.push({ ...f, what: `in ${code}: ${f.what}` }); } });
                 m.hard.push(...ranges);
                 test.info().annotations.push({ type: "currencies", description: `${m.switcher ? `switcher (${m.switcher}): ` : "no switcher: "}${m.tested.join(", ")}` });

@@ -71,7 +71,16 @@ if (!failed) {
   // 5.6.3: clean for this change, not for the site: the notice reaches the user (not blocking); 5.7.0: so do the
   // decisions and the missing setup on the changed routes — one systemMessage carries both
   const notice = (r.stdout.match(/^Claude's Babysitter: clean for this change; (.*)$/m) || [])[1];
-  const message = [notice ? `Claude's Babysitter: clean for this change; ${notice}` : "", undecided].filter(Boolean).join("\n\n");
+  // 6.1.0: the freshness gate — UI code changed since the last runtime run: its results are about other code
+  let stale = "";
+  try {
+    const cfg = (() => { try { return JSON.parse(readFileSync(join(repo, "babysitter.config.json"), "utf8")); } catch { return {}; } })();
+    const { freshness } = await import("../lib/freshness.js");
+    const f = freshness(repo, cfg);
+    if (!f.fresh && f.changed.length) stale = `Claude's Babysitter: the runtime results are stale — ${f.why}. Before reporting done, run: ${f.command} (the pre-push gate requires it).`;
+    if (stale && cfg.gate?.stopHook === "block") { process.stderr.write(stale); process.exit(2); }
+  } catch {}
+  const message = [notice ? `Claude's Babysitter: clean for this change; ${notice}` : "", undecided, stale].filter(Boolean).join("\n\n");
   if (message) process.stdout.write(JSON.stringify({ systemMessage: message }));
   process.exit(0);
 }

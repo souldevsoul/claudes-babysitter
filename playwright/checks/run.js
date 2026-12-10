@@ -247,7 +247,7 @@ export async function fillSample(page, scope = "body") {
  * same-origin links to other pages are followed (footer first, then main). Navigation that is not GET is impossible
  * here (links only). Returns findings; each names the link and how far down the new page opened.
  */
-export async function scrollAfterNavigation(page, { max = 2 } = {}) {
+export async function scrollAfterNavigation(page, { max = 4, footerAnchor = "anchor" } = {}) {
     const out = [];
     const home = page.url();
     const links = await page.evaluate((max) => {
@@ -265,7 +265,7 @@ export async function scrollAfterNavigation(page, { max = 2 } = {}) {
                 if (!window.__uiVisible(el) && zone !== "footer")
                     continue;
                 el.setAttribute("data-bs-nav", String(pick.length));
-                pick.push({ i: pick.length, path: u.pathname + u.search, hash: u.hash, label: ((el.textContent || el.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 40)) || u.pathname, where: window.__uiDescribe(el), selector: window.__uiSelector(el) });
+                pick.push({ i: pick.length, path: u.pathname + u.search, hash: u.hash, footer: !!el.closest("footer"), label: ((el.textContent || el.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 40)) || u.pathname, where: window.__uiDescribe(el), selector: window.__uiSelector(el) });
             }
             if (pick.length >= max)
                 break;
@@ -299,7 +299,12 @@ export async function scrollAfterNavigation(page, { max = 2 } = {}) {
         await c.settle(page, 1500);
         await scrollRest(page, 4000); // a smooth scroll to a #hash target can take seconds (Praxis /contact#contact-form)
         const y = await page.evaluate(() => window.scrollY).catch(() => 0);
-        if (l.hash) {
+        // 6.1.0: the product may want a footer link to /#section to open the page at its top (invariants.footerAnchor: "top")
+        if (l.hash && l.footer && footerAnchor === "top") {
+            if (y > 40)
+                out.push({ what: `the footer link "${l.label}" to ${l.path}${l.hash} opens the page scrolled ${Math.round(y)}px down — invariants.footerAnchor "top": footer links open pages at their top [3.8, R1]`, where: l.where, selector: l.selector });
+        }
+        else if (l.hash) {
             // the router scrolls to the #target once the new page has rendered — up to seconds later (Praxis
             // /about → /contact#contact-form landed after ~2.5 s): judge it only when it has had 6 s to get there
             let r = await anchorPlacement(page, l.hash.slice(1));

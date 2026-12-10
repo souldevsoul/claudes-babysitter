@@ -17,10 +17,11 @@ import * as forms from "./suites/forms.js";
 import * as run from "./suites/run.js";
 import * as acceptance from "./suites/acceptance.js";
 import * as content from "./suites/content.js";
+import * as invariants from "./suites/invariants.js";
 
 const ONLY = process.env.BABYSITTER_ONLY || "";
 const suites = [];
-if (!ONLY || ONLY === "ui") suites.push(["babysitter.spec.js", babysitter.registerRoutes], ["layout.spec.js", layout.registerRoutes], ["forms.spec.js", forms.registerRoutes], ["run.spec.js", run.registerRoutes]);
+if (!ONLY || ONLY === "ui") suites.push(["babysitter.spec.js", babysitter.registerRoutes], ["layout.spec.js", layout.registerRoutes], ["forms.spec.js", forms.registerRoutes], ["run.spec.js", run.registerRoutes], ["invariants.spec.js", invariants.registerRoutes]);
 if (!ONLY || ONLY === "acceptance") suites.push(["acceptance.spec.js", acceptance.registerRoutes]);
 if (!ONLY || ONLY === "content") suites.push(["content.spec.js", content.registerRoutes]);
 // `babysitter e2e forms.spec`: only the named suites' checks in the page tests

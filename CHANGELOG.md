@@ -2,6 +2,47 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.1.0 — the site's structure, invariants, the push gate (2026-12-10)
+
+144 tester cards on HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU and SHORTLIST, read against the documented checks: 55
+covered, 51 partly, 35 not, 3 out of scope. This release closes the gaps with rules that compare a product with itself
+(never with another product, never with a look) and with settings for what is a product's own choice. The card-by-card
+table: `docs/coverage-tester-cards.md`.
+
+**Static: the site's structure** (`lib/structure.js`, `babysitter structure`, docs/structure.md) — runs with the copy
+rules in `content`, `check`, the hooks and CI: R2 menu map, R3 legal set, R4 one fact one value (`facts:`, plans of the
+pricing source), R5 money sanity, R9 short balance → Top up, R10 one label one destination, R12 account doors, R13 one
+time zone / typed dates.
+
+**Rendered: invariants** (`playwright/invariants.spec.js`, docs/invariants.md): R1 scroll after navigation (header link
+from a scrolled page, GET search form, #anchors on phones), R2 one lit menu item, R5 pricing cards, R6 one character per
+line at 360, R7 painted over glyphs (pixel-confirmed; and at 1024), R8 a list's trailing controls, R11 gaps per
+template, R12 account doors probed, R13 date round trip, R14 auth geometry, R15 counters, R16 edge discipline (new from
+the cards).
+
+**Registries**: `facts:` (R4), `terms:` (a glossary entry for CT17 and an N8 synonym set); an optional LLM extraction
+pass (`llm.extract`, off by default) for facts stated as conditions — soft findings with the quoted sentence.
+
+**doctor** validates babysitter.config.json against the app: unknown keys, routes / roles / auth pages that are not
+pages, currencies against the app's list, facts, terms, menus, setting values; exits 1 on an error. Shows freshness.
+
+**The gate**: `babysitter gate` — pre-push hook (installed by init / install-hooks, husky too) and a `browser-gate` CI
+job: `gate.checks` (M1, A5, 2.25, CT10, B4) in a browser on the changed routes (every route in CI), then the freshness
+gate (`lib/freshness.js`: `e2e` records the commit and the uncommitted UI files it checked). The Stop hook notes stale
+results (`gate.stopHook: "block"` blocks). `doctor` lists a missing pre-push hook as not wired.
+
+**Changed checks**: 3.8 follows 4 links (`invariants.navLinks`) and `invariants.footerAnchor: "top"`; FM6 asks for a
+Top-up link in its note; D1 also requests the source's internal links; C1 `acceptance.cookieCategories: "standard"`;
+2.4 `layout.tableFigureAlign`; B6 `money.bundleTolerance`; 1.3/1.16 counts button styles (`consistency.buttonStyles`,
+4).
+
+**Seeded-defect harness**: `test/seeded-defects.test.mjs` (no browser: every rule silent on a clean product, firing on
+its own seeded defect and only there; doctor; freshness) and `test/seeded-browser.test.mjs` (rendered pages).
+
+**Not measured in this release**: the browser checks (R1, R2 rendered, R5–R8, R11–R16, the gate's browser part, the
+changed 3.8 / FM6 / D1 / C1 / 2.4 / B6) were written and listed (`playwright test --list`) but not run against a browser;
+`test/seeded-browser.test.mjs` was not run. Their false-positive rate on real products is unknown.
+
 ## 6.0.0 — one load per page: the page engine (2026-12-10)
 
 A full run took hours (VETTED express, 30 routes, 1 worker: 5.15 h; OPENER, 21 routes, 6 workers: 2 h): the same

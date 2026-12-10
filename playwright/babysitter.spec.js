@@ -158,6 +158,9 @@ test.describe("site-wide consistency", () => {
         for (const v of new Set(sigs.filter((s) => s.kind === "button").map((s) => s.variant)))
             check(`button font family (variant ${v})`, c.variety(sigs, "button", "font", (s) => s.variant === v), lim.buttonFonts);
         check("button height", c.variety(sigs, "button", "height"), lim.buttonHeights);
+        // 6.1.0 R8: the site keeps to a few button styles (fill colour + corners + typeface + weight together);
+        // the product states how many it has (consistency.buttonStyles, default 4)
+        check("button style (fill + corners + typeface + weight) [R8]", c.variety(sigs.map((s) => (s.kind === "button" ? { ...s, style: `${s.variant} · r${s.radius} · ${s.font} ${s.weight}` } : s)), "button", "style"), lim.buttonStyles ?? 4);
         check("input height", c.variety(sigs, "input", "height", (s) => s.height > 0), lim.inputHeights);
         check("input corner radius", c.variety(sigs, "input", "radius", (s) => s.radius !== null), lim.inputRadii); // underline-only fields have no corners
         check("card corner radius", c.variety(sigs, "card", "radius"), lim.cardRadii);
