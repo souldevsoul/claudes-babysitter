@@ -75,6 +75,23 @@ export function claim(project, key, owner) {
   }
 }
 
+/**
+ * 6.1.1: the result of one piece of interactive work (a header control opened, an in-app link followed), kept for the
+ * other routes of the same viewport that would repeat it: `recall` returns { owner, value } once `remember` has
+ * stored it, else null (not done yet, or another worker is doing it now: the caller does the work itself).
+ */
+export function recall(project, key) {
+  if (!storeReady(project)) return null;
+  try { return JSON.parse(readFileSync(join(projectDir(project), "claims", `m-${sha(key).slice(0, 32)}.json`), "utf8")); } catch { return null; }
+}
+export function remember(project, key, owner, value) {
+  if (!storeReady(project)) return;
+  const f = join(projectDir(project), "claims", `m-${sha(key).slice(0, 32)}.json`);
+  if (existsSync(f)) return;
+  const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
+  try { writeFileSync(tmp, JSON.stringify({ key, owner, value })); renameSync(tmp, f); } catch { }
+}
+
 /* ───────── collectors: what the site-wide tests read from a page ───────── */
 const COLLECTORS = new Map();
 /**

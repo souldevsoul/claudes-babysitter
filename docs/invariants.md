@@ -8,16 +8,16 @@ turns one off.
 
 | Rule | Checks | Where | Settings |
 |---|---|---|---|
-| **R1** | after a navigation the page opens at its top: a header link followed from the bottom of a page; a GET search form submitted from the bottom; on phones, the page's own `#anchor` links land on their target, visible under the sticky header | per route | `invariants.footerAnchor` |
-| **R2** | the page lights exactly one menu item (aria-current, `active` / `current` classes, `data-active`), the longest path match; no menu lights two; a page a primary menu leads to has its item lit | per route (not auth pages) | static half: [structure.md](structure.md) |
-| **R5** | the pricing cards on the page: a bigger pack never gives fewer credits; a stated rate reproduces each pack | per route, widest viewport | — |
-| **R6** | no text in a flex / grid row squeezed to one character per line (digits too), at 390 and at 360 | per route, phones | — |
-| **R7** | no painted element over a text's glyphs: a hit test finds a candidate, pixels confirm it (the text hidden changes nothing); at 1440 and at 1024 | per route | `invariants.width1024: false` |
-| **R8** | the trailing controls of one list (rows, cards) share one kind (filled / outlined / link / icon), size and style; site-wide the buttons keep to `consistency.buttonStyles` styles (fill + corners + typeface + weight) | per route; site-wide in 1.3/1.16 | `invariants.controlTolerance` (px, 2), `consistency.buttonStyles` (4) |
-| **R11** | header → first content and hero → next section gaps equal on every page of one template (page families from the repo's layouts) | site-wide, 390 + 1440 | `invariants.gapTolerance` (px, 4) |
+| **R1** | after a navigation the page opens at its top: every distinct header / nav link followed from the bottom of a page (6.1.1: once per page frame, ≤ `invariants.r1Links` = 8, the rest listed), measured once scrollY has been still for 150 ms (≤ 2 s); a GET search form submitted from the bottom; on phones, the page's own `#anchor` links land on their target, visible under the sticky header | per route | `invariants.footerAnchor`, `invariants.r1Links` |
+| **R2** | the page lights exactly one menu item (aria-current, `active` / `current` classes, `data-active`), the longest path match; no menu lights two; a page a primary menu leads to has its item lit (the logo / brand link home is not a menu item) | per route (not auth pages) | static half: [structure.md](structure.md) |
+| **R5** | the pricing cards on the page: a bigger pack never gives fewer credits; a stated rate reproduces each pack (cards: same-shaped siblings holding no other card; a price is never read into the credit count) | per route, widest viewport | — |
+| **R6** | no text in a flex / grid row squeezed to one character per line (digits too; lines are the text's real line boxes), at 390 and at 360 | per route, phones | — |
+| **R7** | no painted element over a text's glyphs: a hit test finds a candidate, pixels confirm it (the text hidden changes nothing; a fixed / sticky overlay layer — cookie banner, toast — is not one); at 1440 and at 1024 | per route | `invariants.width1024: false` |
+| **R8** | the controls trailing the rows of one list (rows with content of their own; a list whose items are the links is not compared) share one kind (filled / outlined / link / icon) and style (fill, border, radius, weight, size of type) — not one height; site-wide the buttons keep to `consistency.buttonStyles` styles (fill + corners + typeface + weight) | per route; site-wide in 1.3/1.16 | `consistency.buttonStyles` (4); `invariants.controlTolerance` is no longer read (6.1.1) |
+| **R11** | header → first content and hero → next section gaps equal on every page of one template (6.1.1: pages grouped by page frame — the layout wrapper and the first section's structure — within the shell) | site-wide, 390 + 1440 | `invariants.gapTolerance` (px, 4) |
 | **R12** | `/account`, `/profile`, `/settings`, `/dashboard` answer a signed-in user: a page or a redirect, never 404 | site-wide, signed in | `structure.accountDoors` |
 | **R13** | a date typed into a date field comes back as the same calendar day | per route, widest viewport | `structure.timeZone` |
-| **R14** | auth pages: the form card centred (one-column layouts); one layout (card width, top, columns) for every auth page and role | site-wide, 390 + 1440 | `invariants.authTolerance` (px, 4) |
+| **R14** | auth pages: the form card centred (one-column layouts); one layout (card width, top, columns) for every auth page and role (the top compared only between pages that stack alike) | site-wide, 390 + 1440 | `invariants.authTolerance` (px, 4) |
 | **R15** | a counter ("Jobs (3)", "12 results", a tab's count) matches the items its list renders, unless the list pages | per route | — |
 | **R16** | stacked blocks of one container start on one edge; nothing pokes 1–24 px past the content column (a bleed of 24 px or more is deliberate) | per route | `invariants.edgeTolerance` (px, 2), `invariants.allowTilt` |
 
@@ -53,7 +53,8 @@ Also declared (static, [structure.md](structure.md)): `footer.audience: "public"
 ## Changed in existing checks
 
 - **3.8**: follows up to `invariants.navLinks` links (4, was 2); with `invariants.footerAnchor: "top"` a footer link to
-  `/#section` must open the page at its top.
+  `/#section` must open the page at its top. 6.1.1: 30 s per route (`invariants.navBudget`, the rest listed as not
+  tested); a link already followed from another route of the viewport is not followed again (its verdict is reused).
 - **FM6**: a note that says the balance is short must carry a Top-up link next to it (R9).
 - **D1**: also requests every internal link the source declares, not only the crawled pages' links
   (`acceptance.d1SourceLinks: false` turns it off).

@@ -125,7 +125,9 @@ try {
     assert.ok(P.report, page.out.slice(-3000));
     const pageRs = resultsWithExpress(P.report).list;
     const byKey = new Map(pageRs.map((r) => [resultKey(r), r]));
-    const scopeOf = (r) => (r?.annotations || []).map((a) => a.description || "").find((d) => /^scope: .*(width-independent|the same header|the same controls)/.test(d));
+    // 6.1.1: and the state walk / 3.8 sampled per page frame ("the same page frame (…) as /a and /b"): the check ran,
+    // and failed the same way, on one of the routes named
+    const scopeOf = (r) => (r?.annotations || []).map((a) => a.description || "").find((d) => /^scope: .*(width-independent|the same header|the same controls|the same page frame)/.test(d));
     const missing = [];
     for (const r of resultsWithExpress(N.report).list) {
       if (r.status !== "failed") continue;
@@ -135,8 +137,8 @@ try {
       const why = scopeOf(p);
       if (!why) { missing.push(`${k}: classic failed, page ${p?.status ?? "missing"}`); continue; }
       // where the page engine ran it: the route named in the skip (same width), or the same route (the widest width)
-      const owner = why.match(/as (\/\S*) /)?.[1];
-      const ran = pageRs.find((x) => x.title === r.title && x.status === "failed" && (owner ? x.path.some((t) => t === owner || t.endsWith(` ${owner}`)) && x.project === r.project : x.path.slice(0, -1).join(" ") === r.path.slice(0, -1).join(" ")));
+      const owners = why.match(/ as ((?:\/\S*)(?: and \/\S*)*) /)?.[1]?.split(" and ") || [];
+      const ran = pageRs.find((x) => x.title === r.title && x.status === "failed" && (owners.length ? owners.some((owner) => x.path.some((t) => t === owner || t.endsWith(` ${owner}`))) && x.project === r.project : x.path.slice(0, -1).join(" ") === r.path.slice(0, -1).join(" ")));
       if (!ran) missing.push(`${k}: skipped in the page engine (${why}) but not found where it says it ran`);
     }
     assert.deepEqual(missing, []);

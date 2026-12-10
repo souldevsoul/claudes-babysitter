@@ -2,6 +2,26 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.1.1 — safe on production, the WALKTHRU false alarms, a faster page engine (2026-12-10)
+
+**Safety.** Babysitter runs only its own checks: the Playwright `testDir` is its own `playwright/` folder, resolved
+from the running copy, in every engine and server mode — a product's `e2e/` specs and a vendored
+`tools/claudes-babysitter` are never loaded (`--only product` is refused). A non-local `--server url` target prints
+`production target: signed-out, read-only`: no sign-in, no role setup (unless `--allow-signin-remote`), and every
+request that is not GET / HEAD / OPTIONS is aborted in every context — fetch, XHR, beacons, forms, POST navigations,
+a check's own `route.continue()`, API request contexts — with service workers blocked (test/safety-611.test.mjs).
+Workers: locally min(cores − 2, free RAM / 1.2 GB, 3), one when swap is 75 % used or more.
+
+**False alarms** (verified on WALKTHRU production, each now a silent seeded page): R8 lists whose items are the links,
+controls compared by style not height; R2 the logo link; R7 fixed overlays (cookie banner); R6 real line boxes; R5 a
+price read into a credit count, cards are same-shaped siblings; R1 measured once the scroll has stopped, every distinct
+header link followed (once per page frame); R11 grouped by page frame; R14 tops compared between pages that stack alike.
+
+**Speed** (docs/speed.md): the state walk and 3.8 on 2 routes per page frame (`engine.frameSample`); the state walk's
+budget 60 s per template, 3.8's 30 s per route (`invariants.navBudget`), cuts listed as not tested; a header / footer
+control opened once per shell and an in-app link followed once per viewport, their results said on every route; the
+acting checks ordered hover → open / close → navigate; 6.10 reads the DPR 2 file from the markup on the shared load.
+
 ## 6.1.0 — the site's structure, invariants, the push gate (2026-12-10)
 
 144 tester cards on HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU and SHORTLIST, read against the documented checks: 55

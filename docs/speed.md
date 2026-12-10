@@ -25,12 +25,12 @@ npx --no babysitter e2e --express            # the 5.x express engine (one load 
 | a hover or a focus made the next check reload | a check that only hovers / moves the mouse / focuses / scrolls leaves the page shared when, afterwards, the mouse sits on a neutral spot (nothing interactive under it), focus is released, the scroll is back, transitions finished and the page fingerprint equals the pristine one; clicks, typing and keys still mean a fresh load |
 | the site-wide tests opened every route again, at every width they run at | the page test runs their per-page collectors (`playwright/collectors.js`) on its pristine load and stores them (`.babysitter/snapshots/<viewport>/`); the site-wide tests run **after every page test of their viewport** (a Playwright teardown project) and read the store; a route without a snapshot is opened as before |
 | five widths for every route | **the viewport plan**: 390 + 1440 for every route, 768 once per page template (`lib/fast-plan.js`, templates from the repo's layouts and page files); `--full-matrix` for all five. No check needs 360 or 1280 alone: 2.5 measures the 360 word breaks from the 390 page (resized) |
-| `next dev`, DPR 2 | **a production build** (`server: "build"`, below), **DPR 1** (6.10 raster sharpness opens its own DPR 2 page; `deviceScaleFactor` in the config overrides) |
+| `next dev`, DPR 2 | **a production build** (`server: "build"`, below), **DPR 1** (6.10 raster sharpness reads the DPR 2 file from the markup, 6.1.1; `deviceScaleFactor` in the config overrides) |
 | the whole tool's hash in every cache key | the result cache keys a verdict by **the check's own code** (its body, its spec module, the modules it calls, the shared infrastructure) and the render — scripts and stylesheets by content, `/_next/static/…` names normalised |
 
 ### Work done once, said where
 
-A page test leaves a check out only in these three cases, each as a **by-design scope skip** that names where it ran
+A page test leaves a check out only in these cases, each as a **by-design scope skip** that names where it ran
 (listed in the summary with the other scope skips; `--full-matrix` / `engine.widthOnce: false` / `engine.dedupe: false`
 turn them off):
 
@@ -44,7 +44,24 @@ turn them off):
 - **the state walk and interaction checks** (states, 1.2/5.2, 6.12 menus and dialogs, 3.8 in-app navigation, and the
   site-wide 6.12 clicks): once per *interaction print* × viewport × role — the shell plus every control in the page's
   own content (tag, role, type, popup, label). Two routes with the same print open the same menus, dialogs and forms.
-  The state walk's budget is per template now (`states.templateBudget`, 240 s; 5.x `states.pageBudget` per route).
+  The state walk's budget is per template now (`states.templateBudget`, 60 s since 6.1.1; 5.x `states.pageBudget` per
+  route).
+- **6.1.1: the state walk and 3.8 per page frame**: beyond the print, both run on `engine.frameSample` (2)
+  representative routes per *page frame* × viewport × role (`playwright/frame.js`: the main layout wrapper and the
+  first section's structure, text and colours left out — the legal pages, the about-like pages, a hero page). The
+  skip names the frame and both routes it ran on. `engine.frameSample: 0` walks every route.
+
+Two more pieces of work are done once and their result said on every route that has them (6.1.1, page engine):
+
+- **a control of the shared header / footer / cookie banner** opened by the state walk (same shell, same DOM signature,
+  same label, same role and language): its findings, states and "not tested" lines are reused on the other routes;
+- **an in-app link** followed by 3.8 (same target, label and place): its verdict is reused. 3.8 has a budget of its own,
+  `invariants.navBudget` (30 s per route); what it cuts is listed as not tested.
+
+Among the checks that act on the page the order is: hover / focus first (undone in place), then open-and-close checks
+(put back by the soft return), then the ones that navigate or walk the page — so one load serves the most of them.
+6.10 works out from the markup which file a DPR 2 screen gets (picture sources, srcset, sizes) on the shared DPR 1
+load and fetches only that file; a page at DPR 2 is opened only when a lazy image has no box to size yet.
 
 A finding of one of those checks is reported once, on the route / width it ran on (5.x reported the same header
 finding on every route).
@@ -66,6 +83,20 @@ Every list a check cuts says so ("not tested", with what was left out): `states.
   The default of a full run when no `baseURL` is set.
 - `"dev"` — `next dev` on a free port; the default of a `--changed` run when no `baseURL` is set.
 - `"url"` — `baseURL` / `BASE_URL` as given; the default whenever one is set (5.x behaviour).
+
+**A non-local target is signed out and read-only (6.1.1).** When the URL is not this machine (not localhost,
+127.0.0.0/8, ::1, *.localhost, 0.0.0.0) the run prints `production target: signed-out, read-only` and:
+never signs in (no role setup, no stored session, the signed-in routes and A4 / J2 skipped as scope; `prepare` lists the
+refused roles); never sends anything — every browser context and API request context of the run gets a guard that
+aborts every request that is not GET / HEAD / OPTIONS (fetch, XHR, beacons, form posts, POST navigations, a check's own
+`route.continue()`), service workers are blocked, and what was refused is counted in the summary
+(`.babysitter/readonly-blocked.log`). `--allow-signin-remote` allows the role setups (the requests stay read-only);
+`BABYSITTER_READONLY=1` makes a local target read-only too.
+
+**Only Babysitter's own checks run.** The Playwright config's `testDir` is Babysitter's own `playwright/` folder in
+every engine and server mode, resolved from the running copy (`bin/babysitter.mjs`'s package), never from a vendored
+`tools/claudes-babysitter` or the product's `e2e/` folder; the product's own specs are listed as not loaded and
+`--only product` is refused.
 
 The build reads the product's own env files as Next.js does; nothing is pulled or linked.
 

@@ -69,13 +69,19 @@ const profile = () => {
   return PROFILE;
 };
 const ruleKey = (file, title) => `${file}|${title}`;
+// 6.1.1: among the checks that act, the order that lets one load serve the most of them: hover / focus first (undone
+// and verified in place, see REVERSIBLE), then the ones that open and close something (put back by the soft return),
+// then the ones that navigate or walk the page (they usually end in a reload)
+const HOVERS = [/^1\.4 button label stays readable on hover/, /^1\.9 keyboard focus/, /^6\.9 a focused field/, /^H1 /, /^H2 /];
+const NAVIGATES = [/^states/, /^3\.8 in-app/, /^4\.5\/J1\/D4/, /^J2 /, /^3\.5 the current nav item/, /^i18n /, /^CT11/];
+const actTier = (title) => (HOVERS.some((r) => r.test(title)) ? 1.6 : NAVIGATES.some((r) => r.test(title)) ? 2.2 : 2);
 function phaseOf(file, rule) {
   if (rule.synthetic) return rule.synthetic === "snapshot" ? -1 : 2.5;
   const p = profile()[ruleKey(file, rule.title)];
   if (p?.own) return 3;
-  if (p && typeof p.dirty === "number") return p.dirty >= 0.5 ? 2 : 1;
+  if (p && typeof p.dirty === "number") return p.dirty >= 0.5 ? actTier(rule.title) : 1;
   if (FIRST.some((r) => r.test(rule.title))) return 0;
-  return ACTS.some((r) => r.test(rule.title)) ? 2 : 1;
+  return ACTS.some((r) => r.test(rule.title)) ? actTier(rule.title) : 1;
 }
 
 /* ───────── the shims the specs import (normal mode: Playwright's own test / expect) ───────── */
@@ -728,6 +734,8 @@ const SHELL = [/^3\.7 header links are in the footer/, /^1\.11 header, footer, a
 // The state walk and the interaction checks: once per interaction print (shell + the page's own controls) × viewport
 // × role — two routes with the same print open the same menus, dialogs and forms.
 const PRINT = [/^states/, /^1\.2\/5\.2 dropdowns/, /^6\.12 dropdowns, menus/, /^3\.8 in-app links/];
+// 6.1.1: sampled per page frame on a few representative routes (see gate)
+const FRAMED = [/^states/, /^3\.8 in-app links/];
 const ENG = (() => { try { return loadConfig().engine || {}; } catch { return {}; } })();
 let WIDEST;
 const widest = () => (WIDEST ??= (() => { try { const v = viewports(loadConfig()); return v.slice().sort((a, b) => b.width - a.width)[0]?.name || null; } catch { return null; } })());
@@ -752,6 +760,20 @@ function gate(rule, real, shared) {
   if (PRINT.some((r) => r.test(title)) && shared.fp.print) {
     const cl = SNAP.claim(project, `print|${shared.fp.print}|${who}|${file}|${title}`, route.path);
     if (!cl.mine) return because("scope", ruleId(title), `the same controls as ${cl.owner} (${who}): its menus, dialogs and forms were walked there, once per page template`);
+  }
+  // 6.1.1: the state walk and 3.8 sample each page frame (playwright/frame.js: the layout wrapper and the first
+  // section's structure) on `engine.frameSample` (2) representative routes per viewport × role; the controls the
+  // walk opens are deduplicated site-wide by their DOM signature (checks/run.js), so what a skipped route adds is
+  // its own content, which the read-only checks see on every route. engine.frameSample: 0 walks every route.
+  const n = Number(ENG.frameSample ?? 2);
+  if (FRAMED.some((r) => r.test(title)) && shared.fp.frame && n > 0) {
+    const owners = [];
+    for (let i = 0; i < n; i++) {
+      const cl = SNAP.claim(project, `frame|${shared.fp.frame}|${who}|${file}|${title}|${i}`, route.path);
+      if (cl.mine) return null;
+      owners.push(cl.owner);
+    }
+    return because("scope", ruleId(title), `the same page frame ("${shared.fp.frameLabel || shared.fp.frame}") as ${owners.join(" and ")} (${who}): walked there, on ${n} route(s) per page frame (engine.frameSample)`);
   }
   return null;
 }

@@ -8,7 +8,8 @@
 //     top-up dialogs opened in "no-pay" mode, pagination — the same checks re-run in each (checks/run.js);
 //   • 3.8: in-app navigation and #anchor links land at the top / below the sticky header.
 // Nothing is sent, created or paid: every non-GET request is aborted while states are driven.
-import { test, expect, describeRoute, contextOpener, PAGE_ENGINE } from "../express.js";
+import { test, expect, describeRoute, contextOpener, PAGE_ENGINE, containerState } from "../express.js";
+import { recall, remember } from "../snapshots.js";
 import { open as sharedOpen, openPage } from "../load.js";
 import * as c from "../checks.js";
 import * as a from "../acceptance.js";
@@ -73,6 +74,18 @@ export async function openHere(page, browser, route, loc) {
     return openIn(browser, route, loc);
 }
 export const tag = (loc) => (loc && !loc.default ? ` [${loc.code}]` : "");
+/**
+ * 6.1.1: interactive work whose result does not depend on the route (a control of the shared header / footer opened,
+ * an in-app link followed) is done once per viewport × role × language and its result reused on the other routes —
+ * the same findings, said on every route that has the control. `kind` names the work, `keyOf` the thing.
+ */
+export function memoFor(route, loc, kind, keyOf) {
+    const project = test.info().project.name;
+    const fp = containerState()?.fp || null;
+    const who = route.auth ? `[${route.role || "user"}]` : "signed out";
+    const key = (x) => `${kind}|${fp?.shell || ""}|${who}|${loc?.code || ""}|${keyOf(x)}`;
+    return { get: (x) => recall(project, key(x)), put: (x, v) => remember(project, key(x), route.path, v), reused: [] };
+}
 /** Registers the per-route describes (classic: Playwright tests; page engine: collected into one page test per route). */
 export function registerRoutes() {
     for (const route of ROUTES) {
@@ -121,10 +134,11 @@ export function registerRoutes() {
                     test.skip(st.enabled === false, config("states", "babysitter.config.json → states.enabled: false"));
                     // 6.0.0: the state walk runs once per page template (interaction print: the same shell and controls — see
                     // playwright/express.js), so its budget is per template: states.templateBudget (5.x states.pageBudget)
-                    const pageBudget = Number(st.templateBudget ?? st.pageBudget ?? 240_000);
+                    // 6.1.1: 60 s per page frame (was 240 s per print): what the budget cuts is listed as not tested
+                    const pageBudget = Number(st.templateBudget ?? st.pageBudget ?? 60_000);
                     test.setTimeout(pageBudget + 60_000);
                     const { ctx, page, reload } = await openHere(shared, browser, route, loc);
-                    const res = await run.stateChecks(page, { reload, opts, maxOpeners: Number(st.maxOpeners ?? 25), maxForms: Number(st.maxForms ?? 5), maxSteps: Number(st.maxSteps ?? 6), wallet: st.wallet !== false, deadline: Date.now() + pageBudget, allowPost: st.allowPost || [], selections: st.selections !== false, deadButtons: st.deadButtons !== false, auth: !!route.auth });
+                    const res = await run.stateChecks(page, { reload, opts, maxOpeners: Number(st.maxOpeners ?? 25), maxForms: Number(st.maxForms ?? 5), maxSteps: Number(st.maxSteps ?? 6), wallet: st.wallet !== false, deadline: Date.now() + pageBudget, allowPost: st.allowPost || [], selections: st.selections !== false, deadButtons: st.deadButtons !== false, auth: !!route.auth, memo: memoFor(route, loc, "ctl", (p) => `${p.sig}|${p.text}`) });
                     await ctx.close();
                     test.info().annotations.push({ type: "states", description: res.states.join("; ") || "no state reached" });
                     if (res.notTested.length)
@@ -160,10 +174,18 @@ export function registerRoutes() {
             /* 3.8 — in-app navigation and #anchors */
             test("3.8 in-app links open the next page at its top; #anchor links land below the sticky header [P52]", async ({ page: shared, browser }) => {
                 atEdges();
-                test.setTimeout(120_000);
+                // 6.1.1: 30 s per route (invariants.navBudget); a link already followed from another route is not followed
+                // again (its verdict is reused); what the budget cuts is listed as not tested
+                const budget = Number(cfg.invariants?.navBudget ?? 30_000);
+                test.setTimeout(budget + 60_000);
                 const { ctx, page } = await openHere(shared, browser, route, DEFAULT);
-                const list = [...(await run.anchorTargets(page)), ...(await run.scrollAfterNavigation(page, { max: cfg.invariants?.navLinks ?? 4, footerAnchor: cfg.invariants?.footerAnchor || "anchor" }))];
+                const deadline = Date.now() + budget;
+                const notTested = [];
+                const memo = memoFor(route, DEFAULT, "nav", (l) => `${l.path}${l.hash}|${l.footer}|${l.label}|${l.where}`);
+                const list = [...(await run.anchorTargets(page, { deadline, notTested })), ...(await run.scrollAfterNavigation(page, { max: cfg.invariants?.navLinks ?? 4, footerAnchor: cfg.invariants?.footerAnchor || "anchor", deadline, notTested, memo }))];
                 await ctx.close();
+                if (memo.reused.length) test.info().annotations.push({ type: "reused", description: `followed from another route, verdict reused: ${memo.reused.join("; ")}` });
+                if (notTested.length) test.info().annotations.push({ type: "not tested", description: notTested.map((x) => `${route.path}: ${x}`).join("\n") });
                 hard(list);
             });
         });

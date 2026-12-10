@@ -1,6 +1,17 @@
 // Seeded-defect pages for the rendered invariants (test/seeded-browser.test.mjs): /clean has none, every other page
 // one defect. Plain HTML on a local port — no product, no network.
 import { createServer } from "node:http";
+import { deflateSync } from "node:zlib";
+
+// a grey PNG of any size (/img/<w>x<h>.png) for the 6.10 pages
+const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+const chunk = (t, d) => { const len = Buffer.alloc(4); len.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const cr = Buffer.alloc(4); cr.writeUInt32BE(crc(td)); return Buffer.concat([len, td, cr]); };
+function png(w, h) {
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 0;
+  const raw = Buffer.alloc((w + 1) * h, 0x88); for (let y = 0; y < h; y++) raw[y * (w + 1)] = 0;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
 
 const shell = (body, { lit = ["/clean"], head = "" } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
 body{margin:0;font:16px/1.5 system-ui} header{position:sticky;top:0;height:64px;background:#fff;display:flex;gap:16px;align-items:center;padding:0 24px}
@@ -29,6 +40,17 @@ const legal = (pad) => `<section style="padding-top:${pad}px"><div class="contai
 Object.assign(PAGES, {
   // R2: the logo link home is not a menu item to light on /
   "/": page("<h1>Home</h1>", { header: brandHeader }),
+  // 6.10 (6.1.1): what a DPR 2 screen gets, read from the markup on a DPR 1 page — low: a plain 1× file; a w-srcset
+  // with no 2× candidate; a <picture> source for this width with a 1× file; a lazy image below the fold. Sharp: a
+  // w-srcset with a 2× candidate (sizes 50vw), x-descriptors with a 2×, a <picture> whose other source is low.
+  "/r610": page(`<h1>Images</h1>
+<img id="a" src="/img/200x100.png" width="200" height="100" alt="">
+<img id="b" srcset="/img/100x50.png 100w, /img/240x120.png 240w" sizes="200px" src="/img/100x50.png" width="200" height="100" alt="">
+<img id="c" srcset="/img/200x100.png 200w, /img/400x200.png 400w, /img/800x400.png 800w" sizes="(max-width: 600px) 200px, 50vw" width="200" height="100" alt="" style="width:200px;height:100px">
+<img id="d" srcset="/img/120x60.png 1x, /img/400x200.png 2x" src="/img/120x60.png" width="200" height="100" alt="" style="width:200px;height:100px">
+<picture><source media="(max-width: 500px)" srcset="/img/150x75.png"><source srcset="/img/400x200.png 2x, /img/200x100.png 1x"><img id="e" src="/img/150x75.png" width="200" height="100" alt="" style="width:200px;height:100px"></picture>
+<picture><source media="(min-width: 2000px)" srcset="/img/10x5.png"><img id="f" src="/img/400x200.png" width="200" height="100" alt="" style="width:200px;height:100px"></picture>
+<div style="height:1600px"></div><img id="g" loading="lazy" src="/img/100x50.png" width="200" height="100" alt="">`),
   // R8: a footer list whose items are the links (one is a taller button), a table of contents whose links wrap,
   // accordion groups whose last question wraps
   "/fp-r8": page(`<ol style="width:140px">${["What we do", "A record is your evidence of the home on the day", "Fees"].map((t) => `<li><a href="#x">${t}</a></li>`).join("")}</ol>
@@ -58,6 +80,8 @@ Object.assign(PAGES, {
 });
 export function start(port = 0) {
   const server = createServer((req, res) => {
+    const im = req.url.match(/^\/img\/(\d+)x(\d+)\.png/);
+    if (im) { res.writeHead(200, { "content-type": "image/png" }); return res.end(png(+im[1], +im[2])); }
     const p = PAGES[req.url.split("?")[0]];
     res.writeHead(p ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
     res.end(p || "not found");

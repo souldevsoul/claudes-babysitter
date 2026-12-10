@@ -543,6 +543,96 @@ export const lowResImages = (page) => page.evaluate(async () => {
     }
     return out;
 });
+/**
+ * 6.10 without a page of its own (6.1.1): on the page as loaded (any density), the file a `dpr` screen would get is
+ * worked out from the markup — the <picture> source whose media / type match, its srcset and sizes (the sizes length
+ * measured in the page), the smallest candidate at ≥ dpr, else the largest — and only that file is fetched for its
+ * real pixels. `unmeasured` counts images that could not be sized here (no box yet: a lazy image with no width /
+ * height); the caller then measures the page at that density as before.
+ */
+export const lowResImagesAt = (page, dpr = 2) => page.evaluate(async (dpr) => {
+    const typeOk = (t) => !t || /^image\/(webp|avif|jpeg|jpg|png|gif|apng|bmp|x-icon)$/i.test(t.trim());
+    const lengthPx = (len) => {
+        const d = document.createElement("div");
+        d.style.cssText = `position:absolute;visibility:hidden;height:0;width:${len}`;
+        document.body.appendChild(d);
+        const w = d.getBoundingClientRect().width;
+        d.remove();
+        return w;
+    };
+    const slot = (sizes, img) => {
+        if (!sizes || /^\s*auto\b/.test(sizes)) return sizes ? img.getBoundingClientRect().width : innerWidth;
+        for (const entry of sizes.split(/,(?![^(]*\))/)) {
+            const e = entry.trim();
+            const m = e.match(/^(\(.*\)|not\s.*?\)|(?:only\s+)?screen.*?\))\s+([^\s].*)$/);
+            if (m) { if (matchMedia(m[1]).matches) return lengthPx(m[2]); continue; }
+            return lengthPx(e);
+        }
+        return innerWidth;
+    };
+    // the HTML srcset tokenizer: a URL runs to whitespace (trailing commas end it), its descriptors to the next comma
+    const parse = (srcset) => {
+        const s = srcset || "", out = [];
+        let i = 0;
+        while (i < s.length) {
+            while (i < s.length && /[\s,]/.test(s[i])) i++;
+            if (i >= s.length) break;
+            let j = i;
+            while (j < s.length && !/\s/.test(s[j])) j++;
+            let u = s.slice(i, j), d = "";
+            i = j;
+            if (/,+$/.test(u)) u = u.replace(/,+$/, "");
+            else { let k = i; while (k < s.length && s[k] !== ",") k++; d = s.slice(i, k).trim(); i = k + 1; }
+            out.push({ u, d: d || "1x" });
+        }
+        return out;
+    };
+    const pick = (img) => {
+        let srcset = img.getAttribute("srcset"), sizes = img.getAttribute("sizes");
+        if (img.parentElement?.tagName === "PICTURE") {
+            for (const s of img.parentElement.querySelectorAll("source")) {
+                if (s.media && !matchMedia(s.media).matches) continue;
+                if (!typeOk(s.type)) continue;
+                srcset = s.getAttribute("srcset"); sizes = s.getAttribute("sizes");
+                break;
+            }
+        }
+        const list = parse(srcset);
+        const w = list.some((c) => /w$/.test(c.d));
+        const cands = list.map((c) => ({ u: c.u, k: /w$/.test(c.d) ? parseFloat(c.d) / slot(sizes, img) : parseFloat(c.d) || 1 }));
+        if (!w && img.getAttribute("src") && !cands.some((c) => c.k === 1)) cands.push({ u: img.getAttribute("src"), k: 1 });
+        if (!cands.length) return img.getAttribute("src") ? new URL(img.getAttribute("src"), location.href).href : null;
+        cands.sort((a, b) => a.k - b.k);
+        const c = cands.find((x) => x.k >= dpr) || cands[cands.length - 1];
+        return new URL(c.u, location.href).href;
+    };
+    const out = [];
+    let unmeasured = 0;
+    for (const img of Array.from(document.images)) {
+        const r = img.getBoundingClientRect();
+        if (!r.width || !r.height) {
+            // a lazy image with no box until it loads: sized only once loaded (the caller loads the page at dpr)
+            if (!img.complete && img.getAttribute("loading") === "lazy" && getComputedStyle(img).display !== "none") unmeasured++;
+            continue;
+        }
+        if (!window.__uiVisible(img) || r.width < 48) continue;
+        const src = pick(img);
+        if (!src || /\.svg(\?|$)/i.test(src) || /^data:image\/svg/i.test(src)) continue;
+        const real = await new Promise((res) => {
+            const i = new Image();
+            i.onload = () => res({ w: i.naturalWidth, h: i.naturalHeight });
+            i.onerror = () => res(null);
+            i.src = src;
+        });
+        if (!real || !real.w) continue;
+        const fit = getComputedStyle(img).objectFit;
+        const kx = real.w / r.width, ky = real.h / r.height;
+        const ratio = fit === "contain" || fit === "scale-down" ? Math.max(kx, ky) : Math.min(kx, ky);
+        if (ratio < 1.5)
+            out.push({ what: `${real.w}×${real.h}px file shown at ${Math.round(r.width)}×${Math.round(r.height)} CSS px (${ratio.toFixed(2)}×)`, where: src.slice(0, 110) });
+    }
+    return { list: out, unmeasured };
+}, dpr);
 /** 3.3 — exactly one h1. */
 export const h1Count = (page) => page.evaluate(() => Array.from(document.querySelectorAll("h1")).filter((h) => window.__uiVisible(h)).length);
 /** 3.5 — the nav link for the current route carries aria-current="page". */
@@ -3331,7 +3421,7 @@ const ixProbe = () => {
             const take = openers ? [el, ...els.filter((e) => e !== el && opens(e))] : [el];
             lookalikes += els.length - take.length;
             for (const x of take)
-                picks.push({ sig, text: label(x), ord: all.indexOf(x), selector: W.__uiSelector(x), where: W.__uiDescribe(x), human: W.__uiHuman(x), toggle: x.matches("[aria-expanded], [aria-pressed], [role=switch], [role=checkbox], summary, input, label[for]") });
+                picks.push({ sig, text: label(x), ord: all.indexOf(x), selector: W.__uiSelector(x), where: W.__uiDescribe(x), human: W.__uiHuman(x), toggle: x.matches("[aria-expanded], [aria-pressed], [role=switch], [role=checkbox], summary, input, label[for]"), shell: !!x.closest('header, [role=banner], footer, [role=contentinfo], body > nav, [role=navigation]:not(main [role=navigation]), [class*="cookie" i], [id*="cookie" i], [class*="consent" i]') && !x.closest("main") });
         }
         return { picks, skipped, lookalikes };
     };

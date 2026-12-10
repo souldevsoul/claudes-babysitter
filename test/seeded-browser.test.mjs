@@ -93,6 +93,26 @@ try {
     await page.setViewportSize({ width: 390, height: 800 });
     assert.equal(D.authGeometry(wide).length, 1, JSON.stringify(wide));
   });
+  await t("6.10 from the markup on a DPR 1 page: the same files and verdicts as a page loaded at DPR 2", async () => {
+    const C = await import("../playwright/checks.js");
+    const verdicts = (l) => l.map((x) => `${x.where.replace(site.url, "")} ${x.what}`).sort();
+    for (const width of [390, 1280]) {
+      const r2 = await browser.newContext({ viewport: { width, height: 800 }, deviceScaleFactor: 2 });
+      const p2 = await r2.newPage(); await C.install(p2);
+      await p2.goto(site.url + "/r610", { waitUntil: "load" });
+      await p2.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += innerHeight) { scrollTo(0, y); await new Promise((res) => setTimeout(res, 120)); } scrollTo(0, 0); });
+      await p2.waitForTimeout(600);
+      const old = verdicts(await C.lowResImages(p2));
+      await r2.close();
+      await page.setViewportSize({ width, height: 800 });
+      await go("/r610");
+      const here = await C.lowResImagesAt(page, 2);
+      assert.equal(here.unmeasured, 0);
+      assert.deepEqual(verdicts(here.list), old, `at ${width}`);
+      assert.ok(old.length >= 3, JSON.stringify(old));
+    }
+    await page.setViewportSize({ width: 390, height: 800 });
+  });
   await ctx.close();
 } finally {
   await browser.close();
