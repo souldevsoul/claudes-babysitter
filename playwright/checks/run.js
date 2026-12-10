@@ -711,7 +711,7 @@ async function resultOnScreen(page, mark, heads, what) {
  * that navigates; every POST is aborted by the caller); the region that changed must start on screen, below the
  * sticky header. The selected state is a state: measure() runs there too.
  */
-export async function selectionChecks(page, { base = [], opts = {}, deadline = Infinity, back = null, max = 4 } = {}) {
+export async function selectionChecks(page, { base = [], opts = {}, deadline = Infinity, back = null, max = 4, notTested: capNotes = null } = {}) {
     const findings = [], states = [], notTested = [];
     const picks = await page.evaluate(({ final }) => {
         const W = window, F = new RegExp(final, "i");
@@ -739,6 +739,7 @@ export async function selectionChecks(page, { base = [], opts = {}, deadline = I
         }
         return out;
     }, { final: FINAL_RE.source }).catch(() => []);
+    if (picks.length > max && capNotes) capNotes.push(`selections: ${picks.length - max} group(s) over the cap of ${max}, e.g. "${picks[max].label}"`);
     for (const [k, p] of picks.slice(0, max).entries()) {
         if (deadline - Date.now() < 12_000) { notTested.push(`choosing "${p.label}" and the rest: time budget`); break; }
         let sel = `[data-bs-sel="${p.i}"]`;
@@ -1022,9 +1023,11 @@ export async function deadButtons(page, { max = 12, deadline = Infinity, notTest
         document.querySelectorAll("[data-bs-dead]").forEach((e) => e.removeAttribute("data-bs-dead"));
         const text = (b) => (b.innerText || b.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ");
         const els = Array.from(document.querySelectorAll("main button, main [role=button], main a[href='#'], main a[href=''], body > div > section button")).filter((b) => W.__uiVisible(b) && !b.disabled && b.getAttribute("aria-disabled") !== "true" && !b.closest("form, [role=dialog], header, nav, footer, [role=tablist], [role=radiogroup], [role=listbox], [role=menu]") && !F.test(text(b)) && text(b).length > 1 && !b.matches("[type=submit], [aria-haspopup], [aria-controls], [aria-expanded], [aria-pressed], [role=tab], [role=radio], [role=option], [data-state]"));
-        return els.slice(0, 40).map((b, i) => { b.setAttribute("data-bs-dead", String(i)); return { i, label: text(b).slice(0, 40), where: W.__uiDescribe(b), selector: W.__uiSelector(b) }; });
+        return els.slice(0, 60).map((b, i) => { b.setAttribute("data-bs-dead", String(i)); return { i, label: text(b).slice(0, 40), where: W.__uiDescribe(b), selector: W.__uiSelector(b) }; });
     }, { final: FINAL_RE.source }).catch(() => []);
     const list = await mark();
+    // 6.0.0: the caps are reported, never silent
+    if (list.length > max) skipped.push(`6.14 ${list.length - max} button(s) over the cap of ${max} (states.deadButtonsMax), e.g. ${list.slice(max, max + 3).map((b) => `"${b.label}"`).join(", ")}`);
     // what a click opened (a dialog, a modal, a disclosure) must be closed before the next button, or that button sits
     // under its overlay and its click never lands
     const openCount = () => page.evaluate(() => Array.from(document.querySelectorAll("[role=dialog], [aria-modal=true], dialog[open]")).filter((d) => window.__uiVisible(d)).length).catch(() => 0);
@@ -1401,7 +1404,7 @@ export async function stateChecks(page, { reload, opts = {}, maxOpeners = 15, ma
         /* 5. selections: a filter chip, an index row, a selectable card (3.9, 5.5.0) */
         if (selections && timeLeft() > 20_000) {
             await back();
-            const r = await selectionChecks(page, { base, opts, deadline, back });
+            const r = await selectionChecks(page, { base, opts, deadline, back, notTested });
             findings.push(...r.findings);
             states.push(...r.states);
             notTested.push(...r.notTested);

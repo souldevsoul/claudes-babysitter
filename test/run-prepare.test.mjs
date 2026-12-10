@@ -74,7 +74,7 @@ try {
     assert.equal(kk.verified, true, JSON.stringify(kk));
   });
   await t("e2e --only ui: run.spec checks every language (az: the CTA sticks out of its card, untranslated title) and the summary says what did not run + --last-failed", async () => {
-    const e = await sh([join(TOOL, "bin/babysitter.mjs"), "e2e", "--skip-prepare", "--only", "ui", "--project=mobile-360", "--grep", "i18n", "--workers=2", "--reporter=line"], { cwd: repo, env: { ...env, ROUTES: "" }, timeout: 600_000 });
+    const e = await sh([join(TOOL, "bin/babysitter.mjs"), "e2e", "--full", "--full-matrix", "--skip-prepare", "--only", "ui", "--project=mobile-360", "--grep", "i18n", "--workers=2", "--reporter=line"], { cwd: repo, env: { ...env, ROUTES: "" }, timeout: 600_000 });
     const o = e.stdout + e.stderr;
     assert.equal(e.status, 1, o.slice(-3000));
     assert.match(o, /PARTIAL RUN \(--only ui\)\. NOT RUN:[\s\S]*business acceptance/);
@@ -94,7 +94,7 @@ try {
     assert.ok(!f.some((x) => x.locale === "kk" && x.route === "/" && x.items.some((i) => /sticks out|broken mid-word/.test(i.what))), "kk fits: no false alarm");
     // --last-failed re-runs exactly the failures (Playwright's .last-run.json in .babysitter/test-results)
     const nFailed = (o.match(/(\d+) failed/) || [])[1];
-    const again = await sh([join(TOOL, "bin/babysitter.mjs"), "e2e", "--skip-prepare", "--last-failed", "--only", "ui", "--project=mobile-360", "--workers=2"], { cwd: repo, env, timeout: 600_000 });
+    const again = await sh([join(TOOL, "bin/babysitter.mjs"), "e2e", "--full", "--full-matrix", "--skip-prepare", "--last-failed", "--only", "ui", "--project=mobile-360", "--workers=2"], { cwd: repo, env, timeout: 600_000 });
     const ao = again.stdout + again.stderr;
     assert.match(ao, new RegExp(`Running ${nFailed} tests?`), ao.slice(0, 1500));
     // fix-plan: grouped, with the re-check command
@@ -105,7 +105,7 @@ try {
     assert.match(fp.stdout, /look at: app\/page\.tsx \(page\)/);
     assert.match(fp.stdout, /e2e --skip-prepare --last-failed/);
     // the untranslated title is reported once, by content.spec's CT11, in the language prepare found
-    const ct = await sh([join(TOOL, "bin/babysitter.mjs"), "e2e", "--skip-prepare", "--only", "content", "--project=desktop-1440", "--grep", "CT11", "--workers=2", "--reporter=line"], { cwd: repo, env: { ...env, ROUTES: "", BABYSITTER_DNS: "0" }, timeout: 600_000 });
+    const ct = await sh([join(TOOL, "bin/babysitter.mjs"), "e2e", "--full", "--full-matrix", "--skip-prepare", "--only", "content", "--project=desktop-1440", "--grep", "CT11", "--workers=2", "--reporter=line"], { cwd: repo, env: { ...env, ROUTES: "", BABYSITTER_DNS: "0" }, timeout: 600_000 });
     const co = ct.stdout + ct.stderr;
     assert.equal(ct.status, 1, co.slice(-3000));
     assert.equal((co.match(/Find a specialist for your task/g) || []).length > 0, true, co.slice(-3000));

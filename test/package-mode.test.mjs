@@ -48,7 +48,7 @@ const run = (...a) => spawnSync(process.execPath, [join(pkg, "bin/babysitter.mjs
 
 try {
   await t(`e2e runs from node_modules on Node ${process.versions.node}: Playwright loads the config and the specs, the report is written`, () => {
-    const r = run("e2e", "--only", "content", "--quick");
+    const r = run("e2e", "--full", "--only", "content", "--quick");
     const out = `${r.stdout}\n${r.stderr}`;
     assert.ok(!/ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING|Stripping types/.test(out), out.slice(-3000));
     assert.ok(existsSync(join(proj, ".babysitter/report.json")), `no report:\n${out.slice(-3000)}`);
@@ -65,7 +65,7 @@ try {
     rmSync(join(proj, "e2e"), { recursive: true, force: true });
   });
   await t("a run that stops before Playwright writes its report exits non-zero and says so", () => {
-    const r = run("e2e", "--skip-prepare", "--only", "content", "--no-such-flag");
+    const r = run("e2e", "--full", "--skip-prepare", "--only", "content", "--no-such-flag");
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /Playwright stopped before it wrote a report/);
     assert.doesNotMatch(`${r.stdout}`, /Tests: ✓/, "no summary of the previous run's report");

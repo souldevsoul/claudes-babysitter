@@ -4,6 +4,11 @@
 // locale, project, test, items (what / where) and message — and so must findings.json. Then the express run again
 // with its result cache: nothing changed, so passes are reused ("cached (unchanged render)") and the findings stay
 // identical; a failure is never served from the cache.
+// 6.0.0: and by the page engine (the default: every suite's checks of a route on one load, the site-wide tests from
+// the page tests' snapshots). The page engine may leave a check out on purpose — a width-independent check at the
+// narrower width, a check of the header alone on a second route with the same header, the state walk on a second
+// route with the same controls (a by-design "scope" skip naming where it ran) — and only there: every finding of the
+// classic run must be in the page run, at the same route / project, or (for those skips) on the route / width named.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, cpSync } from "node:fs";
@@ -70,12 +75,12 @@ try {
   const routesFile = join(repo, ".babysitter/routes.json");
   writeFileSync(routesFile, JSON.stringify(JSON.parse(readFileSync(routesFile, "utf8")).filter((r) => KEEP_ROUTES.includes(r.path)), null, 2));
   const t0 = Date.now();
-  const normal = await sh([BIN, "e2e", "--skip-prepare", ...PROJECTS, `--workers=${WORKERS}`, "--reporter=dot"], { cwd: repo, env });
+  const normal = await sh([BIN, "e2e", "--classic", "--full", "--full-matrix", "--skip-prepare", ...PROJECTS, `--workers=${WORKERS}`, "--reporter=dot"], { cwd: repo, env });
   const tNormal = Date.now() - t0;
   const N = snap("normal");
   const t1 = Date.now();
   // the cache is empty here: this run measures every check (and stores the passes for the cached run below)
-  const express = await sh([BIN, "e2e", "--skip-prepare", "--express", ...PROJECTS, `--workers=${WORKERS}`, "--reporter=dot"], { cwd: repo, env });
+  const express = await sh([BIN, "e2e", "--full", "--full-matrix", "--skip-prepare", "--express", ...PROJECTS, `--workers=${WORKERS}`, "--reporter=dot"], { cwd: repo, env });
   const tExpress = Date.now() - t1;
   const E = snap("express");
   console.log(`  normal ${Math.round(tNormal / 1000)} s, express ${Math.round(tExpress / 1000)} s`);
@@ -99,7 +104,7 @@ try {
     assert.ok(!resultsWithExpress(E.report).list.some((r) => r.express?.cached));
   });
   const t2 = Date.now();
-  const cached = await sh([BIN, "e2e", "--skip-prepare", "--express", ...PROJECTS, `--workers=${WORKERS}`, "--reporter=dot"], { cwd: repo, env });
+  const cached = await sh([BIN, "e2e", "--full", "--full-matrix", "--skip-prepare", "--express", ...PROJECTS, `--workers=${WORKERS}`, "--reporter=dot"], { cwd: repo, env });
   const tCached = Date.now() - t2;
   const C = snap("cached");
   console.log(`  express with a warm cache ${Math.round(tCached / 1000)} s`);
@@ -109,6 +114,39 @@ try {
     assert.deepEqual(c.diffs, [], c.diffs.join("\n"));
     assert.deepEqual({ onlyNormal: c.onlyA, onlyExpress: c.onlyB }, { onlyNormal: [], onlyExpress: [] });
     for (const r of resultsWithExpress(C.report).list) if (r.express?.cached) assert.ok(r.status === "passed" || r.status === "skipped", `${resultKey(r)} cached as ${r.status}`);
+  });
+  // 6.0.0: the page engine against the classic reference
+  const t3 = Date.now();
+  const page = await sh([BIN, "e2e", "--full", "--full-matrix", "--skip-prepare", "--no-cache", ...PROJECTS, `--workers=${WORKERS}`, "--reporter=dot"], { cwd: repo, env });
+  const tPage = Date.now() - t3;
+  const P = snap("page");
+  console.log(`  page engine ${Math.round(tPage / 1000)} s (classic ${Math.round(tNormal / 1000)} s)`);
+  await t("page engine ⊇ classic: every classic finding is found, the only differences are by-design scope skips that name where the check ran", () => {
+    assert.ok(P.report, page.out.slice(-3000));
+    const pageRs = resultsWithExpress(P.report).list;
+    const byKey = new Map(pageRs.map((r) => [resultKey(r), r]));
+    const scopeOf = (r) => (r?.annotations || []).map((a) => a.description || "").find((d) => /^scope: .*(width-independent|the same header|the same controls)/.test(d));
+    const missing = [];
+    for (const r of resultsWithExpress(N.report).list) {
+      if (r.status !== "failed") continue;
+      const k = resultKey(r);
+      const p = byKey.get(k);
+      if (p && p.status === "failed") continue;
+      const why = scopeOf(p);
+      if (!why) { missing.push(`${k}: classic failed, page ${p?.status ?? "missing"}`); continue; }
+      // where the page engine ran it: the route named in the skip (same width), or the same route (the widest width)
+      const owner = why.match(/as (\/\S*) /)?.[1];
+      const ran = pageRs.find((x) => x.title === r.title && x.status === "failed" && (owner ? x.path.some((t) => t === owner || t.endsWith(` ${owner}`)) && x.project === r.project : x.path.slice(0, -1).join(" ") === r.path.slice(0, -1).join(" ")));
+      if (!ran) missing.push(`${k}: skipped in the page engine (${why}) but not found where it says it ran`);
+    }
+    assert.deepEqual(missing, []);
+    for (const f of N.findings) if (!P.findings.some((g) => g.test === f.test && (g.route === f.route || g.project === f.project))) assert.fail(`finding lost: ${normFinding(f)}`);
+  });
+  await t("page engine: fewer loads than the express engine for the same checks", () => {
+    const m = page.out.match(/Express: +(\d+) check results from (\d+) page test\(s\), (\d+) page load/);
+    const e = express.out.match(/Express: +(\d+) check results from (\d+) page test\(s\), (\d+) page load/);
+    assert.ok(m && e, page.out.slice(-2000));
+    assert.ok(Number(m[3]) < Number(e[3]), `page engine ${m[3]} loads, express ${e[3]}`);
   });
 } finally {
   site.close();

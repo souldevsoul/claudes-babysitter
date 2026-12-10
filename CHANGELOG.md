@@ -2,6 +2,57 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.0.0 — one load per page: the page engine (2026-12-10)
+
+A full run took hours (VETTED express, 30 routes, 1 worker: 5.15 h; OPENER, 21 routes, 6 workers: 2 h): the same
+page was loaded ~85–117 times per viewport, with fixed sleeps on every load, at five widths, against `next dev`.
+6.0.0 changes how the checks are fed, not what they check. Details: `docs/speed.md`.
+
+**Breaking**
+- `babysitter e2e` runs the **page engine** (`lib/engine.js`, `playwright/page.spec.js`): one Playwright test per
+  route × viewport × role runs every suite's per-route checks on one load. Each check is still reported under its own
+  spec file and describe, so findings.json, fix-plan, `--last-failed` and the Stop hook read it as before. `--classic`
+  is the 5.x engine (a fresh page per check), `--express` the 5.x express engine.
+- **Viewports**: 390 + 1440 for every route, 768 once per page template; `--full-matrix` for 360/390/768/1280/1440.
+- **Local runs check the routes a change reaches** (`--changed`) unless `--full`; CI (`CI=true`) runs every route.
+  `changedByDefault: false` in the config keeps full runs locally.
+- **The app is a production build** when no `baseURL` is set (`server: "build"`: `next build` reused while the sources
+  are unchanged, `next start` on a free port, stopped at the end); `--server dev` / `url`. A set `baseURL` is used as
+  before.
+- **DPR 1** in the page engine (6.10 opens its own DPR 2 page); `deviceScaleFactor` in the config overrides.
+- Playwright projects: per viewport `<vp> · setup`, `<vp>` (page tests), `<vp> · site-wide` (teardown: after the page
+  tests). The run summary and findings.json still name the viewport alone.
+- The per-route checks moved from `playwright/<suite>.spec.js` to `playwright/suites/<suite>.js` (the spec files keep
+  their site-wide tests and register the per-route ones in the classic / express engines).
+- Every suite opens a page the same way (`playwright/load.js`): measured readiness instead of fixed sleeps; analytics
+  requests answered in the browser (`load.blockAnalytics`, `load.block`). The classic engine keeps the 5.x waits.
+
+**Faster, the same checks**
+- The site-wide tests (1.3/1.16, 1.20 ×2, 1.17, 3.7/6.5/2.7/2.22/1.2 site-wide, N7–N11/FL2, D1) read what the page tests
+  collected (`playwright/snapshots.js`, `collectors.js`); a route without a snapshot is opened as before.
+- Width-independent checks run once per route (at the widest viewport); checks of the shell alone once per distinct
+  shell × viewport × role; the state walk and interaction checks (and the site-wide 6.12 clicks) once per interaction
+  print (shell + the page's own controls). Each such skip is a by-design scope skip naming where the check ran.
+  `engine.widthOnce: false`, `engine.dedupe: false` turn them off.
+- A check that only hovers, moves the mouse, focuses or scrolls no longer costs a reload: the page is put back (mouse
+  to a neutral spot, focus released, scroll restored) and verified against its pristine fingerprint.
+- Checks are ordered so the ones served by the same open run together (learned from the last run).
+- The result cache keys a verdict by the check's own code, not the whole tool's; script and stylesheet bodies by
+  content; `/_next/static` names normalised.
+- States: budget per template (`states.templateBudget`, alias `states.pageBudget`); `maxOpeners` 15 → 25, `maxForms`
+  3 → 5.
+
+**Never silent**
+- Every cap reports what it left out: the state walk's selections and dead buttons, `layout.moneyRoutes` (20 → 40, 0 =
+  all), A10 (25 → 40, `acceptance.a10Routes`), C2, A5, A7, the 2FA claim scan.
+
+**Measurable**
+- The summary's time block and `.babysitter/timing.json`: phases, page loads, snapshot steps, the slowest checks, the
+  slowest site-wide tests.
+
+**Not measured in this release**: the wall time of the new engine against 5.x and the parity run of
+`test/express-parity.test.mjs` (now classic vs express vs page) were not run for this release — see the PR.
+
 ## 5.10.0 — what Nastya reported across five products (2026-12-09)
 
 Tester Nastya on HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU and SHORTLIST: "the same feature is named differently on

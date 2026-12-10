@@ -34,7 +34,7 @@ try {
   const prep = await sh([join(TOOL, "playwright/prepare.mjs")], { cwd: repo, env, timeout: 300_000 });
   assert.equal(prep.status, 0, prep.out.slice(-2000));
   const t0 = Date.now();
-  const content = await sh([BIN, "e2e", "--skip-prepare", "--no-text", "--only", "content", "--project=desktop-1440", `--workers=${W}`, "--reporter=dot"], { cwd: repo, env });
+  const content = await sh([BIN, "e2e", "--full", "--skip-prepare", "--no-text", "--only", "content", "--project=desktop-1440", `--workers=${W}`, "--reporter=dot"], { cwd: repo, env });
   const tContent = Date.now() - t0;
   const A = JSON.parse(readFileSync(join(repo, ".babysitter/findings.json"), "utf8")).findings;
   const t1 = Date.now();
@@ -63,7 +63,7 @@ try {
     const routes = JSON.parse(readFileSync(join(repo, ".babysitter/routes.json"), "utf8"));
     assert.ok(B.loads <= routes.length * 2 + 4, `${B.loads} loads for ${routes.length} routes × 2 languages`);
   });
-  const fast = await sh([BIN, "e2e", "--skip-prepare", "--fast", "--only", "content", `--workers=${W}`, "--reporter=dot"], { cwd: repo, env });
+  const fast = await sh([BIN, "e2e", "--full", "--skip-prepare", "--fast", "--only", "content", `--workers=${W}`, "--reporter=dot"], { cwd: repo, env });
   await t("e2e --fast: the text pass first, content.spec skips what it read, the summary says so", () => {
     assert.match(fast.out, /text pass — every route read once \(Jev off: no token/);
     assert.match(fast.out, /content ✓ \(text pass\)/, fast.out.slice(-3000));

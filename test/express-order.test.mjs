@@ -25,7 +25,7 @@ const root = mkdtempSync(join(tmpdir(), "bs-order-"));
 const run = (express) => new Promise((res) => {
   const report = join(root, `report-${express ? "express" : "normal"}.json`);
   const cli = join(TOOL, "node_modules/@playwright/test/cli.js");
-  const c = spawn(process.execPath, [cli, "test", "-c", join(DIR, "playwright.config.mjs")], { cwd: DIR, env: { ...process.env, BASE_URL: BASE, REPORT_FILE: report, BABYSITTER_ROOT: root, BABYSITTER_EXPRESS: express ? "1" : "", BABYSITTER_EXPRESS_CACHE: "0" } });
+  const c = spawn(process.execPath, [cli, "test", "-c", join(DIR, "playwright.config.mjs")], { cwd: DIR, env: { ...process.env, BASE_URL: BASE, REPORT_FILE: report, BABYSITTER_ROOT: root, BABYSITTER_ENGINE: express ? "express" : "classic", BABYSITTER_EXPRESS: express ? "1" : "", BABYSITTER_EXPRESS_CACHE: "0" } });
   let out = "";
   c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
   c.on("close", () => { try { res({ out, ...resultsWithExpress(JSON.parse(readFileSync(report, "utf8"))) }); } catch (e) { res({ out, error: e }); } });

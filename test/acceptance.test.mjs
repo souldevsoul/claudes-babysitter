@@ -35,7 +35,7 @@ async function run(site) {
     login: { url: "/login" },
     acceptance: { currencies: ["EUR", "USD"], company: { name: "Acme Sp. z o.o.", supportEmail: "support@acme.test" }, auth: { signIn: "/login", signUp: "/register" } },
   }));
-  const child = spawn(process.execPath, [join(ROOT, "bin/babysitter.mjs"), "e2e", "--skip-prepare", "--only", "acceptance", "--project=desktop-1440", "--workers=6", "--timeout=60000"], {
+  const child = spawn(process.execPath, [join(ROOT, "bin/babysitter.mjs"), "e2e", "--full", "--skip-prepare", "--only", "acceptance", "--project=desktop-1440", "--workers=6", "--timeout=60000"], {
     cwd: dir, env: { ...process.env, BASE_URL: site.url, ROUTES: "/,/pricing,/terms,/login,/register", BABYSITTER_ROOT: dir },
   });
   let out = "";

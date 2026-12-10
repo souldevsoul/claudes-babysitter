@@ -17,209 +17,26 @@ import { authPathsToCheck, authLinks, isAuthPath, stayed } from "../lib/auth-pag
 import * as nf from "./checks/nav-flows.js";
 import * as NF from "../lib/nav-flows.js";
 import { roleAuthConfig } from "../lib/role-auth.js";
-const cfg = loadConfig();
-const acc = a.acceptanceConfig(cfg);
-// 5.10.0: naming, required pages, collections, specialist consent (acceptance.naming / requiredPages / footerPages …)
-const nfc = NF.navFlowsConfig(cfg);
-const ROUTES = loadRoutes(cfg);
-const PUBLIC = ROUTES.filter((r) => !r.auth);
-const AUTH = ROUTES.filter((r) => r.auth);
-// the signed-in storage: the default user's, else the first role's (5.2.0: role-based projects — Praxis, Parallel —
-// have storage-<role>.json only, and every "signed in" test here was skipped on them)
-const SIGNED_STORE = existsSync(STORAGE) ? STORAGE : (cfg.roles || []).map((r) => storageFor(r.name)).find((f) => existsSync(f)) || STORAGE;
-const SIGNED_IN = existsSync(SIGNED_STORE);
-// 5.2.0: live or test (babysitter.config.json → stage, else what prepare read from the Nexus project status)
-const STAGE = resolveStage(cfg, resolve(STATE_DIR, "stage.json"));
-const CATALOG = (cfg.catalog || PUBLIC.map((r) => r.path).filter((p) => /^\/(specialists|experts|catalog|marketplace|freelancers|talent)$/.test(p)));
-const STRICT = process.env.STRICT !== "0";
-const on = (id) => !(acc.skip || []).includes(id);
-const why = (id) => config(id, `${id} switched off in babysitter.config.json → acceptance.skip${acc.skipReasons?.[id] ? `: ${acc.skipReasons[id]}` : ""}`);
-const fmt = (list) => list.map((o) => `  • ${o.what} — ${o.where}`).join("\n");
-const hard = (list) => expect(list, fmt(list)).toEqual([]);
-function soft(list, label) {
-    if (!list.length)
-        return;
-    if (STRICT)
-        expect(list, `${label}\n${fmt(list)}`).toEqual([]);
-    else
-        test.info().annotations.push({ type: "warning", description: `${label}\n${fmt(list)}` });
-}
-const open = opener("acceptance", async function open(page, route, { keepModal = false } = {}) {
-    await c.install(page);
-    await c.gotoStable(page, route, { waitUntil: "networkidle", fallback: "load" });
-    await page.waitForTimeout(700);
-    if (await c.applyColorScheme(page))
-        await page.waitForTimeout(300);
-    await c.revealLazy(page);
-    // a modal open on arrival hides the page from every check behind it (parallel: ~75 failures from one notice): close it, report it once
-    // A7 judges the pop-up itself: it opens the page with the modal left as it is
-    if (!keepModal)
-        await c.dismissArrivalModal(page);
-});
-async function ctxFor(browser, auth, role) {
-    const info = test.info();
-    return browser.newContext({ ...info.project.use, storageState: auth ? storageFor(role) : undefined, baseURL: info.project.use.baseURL });
-}
-const twoWidths = () => test.skip(!/mobile-390|desktop-1440/.test(test.info().project.name), scope("*", "runs at one mobile and one desktop width"));
-const desktopOnce = () => test.skip(!/desktop-1440/.test(test.info().project.name), scope("*", "site-wide: runs once, at desktop width"));
-/* ───────── every page ───────── */
-for (const route of ROUTES) {
-    describeRoute(route, `acceptance ${route.auth ? `[signed-in${route.role ? `: ${route.role}` : ""}] ` : ""}${route.path}`, () => {
-        if (route.auth)
-            test.use({ storageState: storageFor(route.role) });
-        const r = route.path;
-        // N6 is a layout check (a label that fits at 390 can be cut at 360 or 768): it runs at every viewport
-        // 5.10.0: FL1 (a wizard's Back) and N12 (the burger at every phone width) run at every viewport too
-        test.beforeEach(({}, info) => { if (!/^(N6|FL1|N12) /.test(info.title))
-            twoWidths(); });
-        test("ST1/ST2 stage: no test entity on a live site; in testing every test entity is marked as one [stage]", async ({ page }) => {
-            test.skip(!STAGE, setup("ST1/ST2", "stage unknown: set babysitter.config.json → stage (live | test), or run prepare with NEXUS_URL / NEXUS_API_KEY"));
-            test.skip(route.auth, scope("ST1/ST2", "what the public sees: a signed-in page shows the user's own (test) account to itself"));
-            await open(page, r);
-            const marker = cfg.stageGates?.testMarker || null;
-            hard(STAGE.stage === "live" ? await stg.liveTestEntities(page, { marker }) : await stg.unmarkedTestEntities(page, { marker }));
-        });
-        test("B1 no build notes or self-justifying copy [BQA 5]", async ({ page }) => {
-            test.skip(!on("B1"), why("B1"));
-            // B1 = CT1: content.spec reports these phrases (every page, every language) — B1 runs only when it is not in the run
-            test.skip(process.env.BABYSITTER_ONLY !== "acceptance", scope("B1", "B1 is reported by CT1 (content.spec) — once per phrase"));
-            await open(page, r);
-            hard(await a.copyLeaks(page, cfg));
-        });
-        test("B2–B4 exact prices, no VAT/tax, thousands separators [BQA 5/9/11]", async ({ page }) => {
-            test.skip(!on("B2"), why("B2"));
-            await open(page, r);
-            hard(await a.moneyText(page, { noTax: acc.noTax, thousandsFrom: acc.thousandsFrom }));
-        });
-        // 5.9.0: what DevTools shows while the page loads — once per page, at desktop width (the errors do not depend
-        // on the width; the phone run would only repeat them)
-        test("E1 no console errors or failed requests while the page loads [testers, Dec 2026]", async ({ page }) => {
-            test.skip(!on("E1"), why("E1"));
-            test.skip(!/desktop-1440/.test(test.info().project.name), scope("E1", "once per page, at desktop width"));
-            const w = a.watchConsole(page, { allow: acc.consoleAllow || [], origin: new URL(test.info().project.use.baseURL || "http://x").origin });
-            await open(page, r);
-            await page.waitForTimeout(500);
-            hard(w.stop());
-        });
-        // 5.5.0 (Compass gcrh4v): a product that sells credits shows the balance in the signed-in header
-        if (route.auth)
-            test("M2 the signed-in header shows the credit balance [owner rule]", async ({ page }) => {
-                test.skip(!on("M2") || acc.headerBalance === false, acc.headerBalance === false ? config("M2", "acceptance.headerBalance: false") : why("M2"));
-                await open(page, r);
-                // 5.7.1: one answer for the whole run (lib/money-model.js): an amount given in credits anywhere → every
-                // signed-in header shows the balance; amounts only in money → M2 does not apply, on every page alike
-                const mm = siteMoneyModel(cfg);
-                const m2 = m2Decision({ headerBalance: acc.headerBalance, model: mm, pageText: mm.model === "unknown" ? await page.evaluate(() => document.body.innerText) : "" });
-                test.skip(!m2.applies, decision("M2", m2.reason || ""));
-                hard(await a.headerBalance(page));
-            });
-        test("H2 everything clickable shows the hand cursor [BQA 3]", async ({ page }) => {
-            test.skip(!on("H2") || /mobile/.test(test.info().project.name), on("H2") ? scope("H2", "no cursor on touch") : why("H2"));
-            await open(page, r);
-            hard(await a.pointerCursor(page));
-        });
-        test("H1 static cards do not react to hover [BQA 3]", async ({ page }) => {
-            test.skip(!on("H1") || /mobile/.test(test.info().project.name), on("H1") ? scope("H1", "no hover on touch") : why("H1"));
-            await open(page, r);
-            soft(await a.staticHover(page), "hover effect on a card that is not clickable");
-        });
-        test("N1 sticky header stays flush with the top [BQA 6]", async ({ page }) => {
-            test.skip(!on("N1"), why("N1"));
-            await open(page, r);
-            hard(await a.headerFlush(page));
-        });
-        test("N4 no duplicate links in header or footer [BQA 1/6]", async ({ page }) => {
-            test.skip(!on("N4"), why("N4"));
-            await open(page, r);
-            hard(await a.duplicateLinks(page));
-        });
-        test("N6 labels fit their buttons and dropdowns [BQA 4]", async ({ page }) => {
-            test.skip(!on("N6"), why("N6"));
-            await open(page, r);
-            hard(await a.clippedControls(page));
-        });
-        // 5.10.0 (Nastya, Dec 2026: "no Back between steps"): a wizard's every step after the first has a visible
-        // Back, and Back keeps what was entered. Every viewport: a Back hidden at one width is gone at that width.
-        test("FL1 every step of a wizard after the first has a visible Back that keeps the entries [tester, Dec 2026]", async ({ page }) => {
-            test.skip(!on("FL1"), why("FL1"));
-            await open(page, r);
-            const res = await nf.wizardBack(page, { route: r, allowPost: cfg.states?.allowPost || [], maxSteps: Number(cfg.states?.maxSteps ?? 6) });
-            test.skip(!res.applicable, scope("FL1", "no step indicator on this page"));
-            hard(res.hard);
-        });
-        // 5.10.0 (Nastya, Dec 2026: "header and burger logic wrong, on mobile things jump"): the burger at every phone
-        // width, signed in and out — opens, closes (its button, Escape, a link), locks the page, nothing jumps, no
-        // sideways scroll, the desktop header's items in the desktop order
-        test("N12 the burger opens and closes (button, Escape, link), locks the page, nothing jumps, lists the header's items in order [tester, Dec 2026]", async ({ page }) => {
-            test.skip(!on("N12"), why("N12"));
-            const vp = page.viewportSize() || { width: 1440, height: 900 };
-            test.skip(vp.width >= 768, scope("N12", "phone widths only (the burger)"));
-            test.setTimeout(150_000);
-            // the desktop header's items first, read at 1440
-            await page.setViewportSize({ width: 1440, height: 900 });
-            await open(page, r);
-            const desktop = await nf.desktopHeaderItems(page).catch(() => null);
-            await page.setViewportSize(vp);
-            await open(page, r);
-            const res = await nf.burgerBehaviour(page, { desktop, route: r });
-            test.skip(!res.applicable, scope("N12", "no burger at this width (the header shows its links; 3.5 covers a header with no way to them)"));
-            hard(res.hard);
-        });
-        test("F0 every page — sign-in and dashboard included — has the site footer [BQA 6/10]", async ({ page }) => {
-            test.skip(!on("F0"), why("F0"));
-            await open(page, r);
-            hard((await a.footer(page, acc)).filter((o) => o.id === "F0"));
-        });
-        test("D3 no image twice on a page [BQA 4]", async ({ page }) => {
-            test.skip(!on("D3"), why("D3"));
-            await open(page, r);
-            hard(await a.duplicateImages(page));
-        });
-        test("L1 paged card grids end on a full row [BQA 4]", async ({ page }) => {
-            test.skip(!on("L1"), why("L1"));
-            await open(page, r);
-            soft(await a.ragGrids(page), "last grid row is not full");
-        });
-        test("1.18 colours come from the theme palette", async ({ page }) => {
-            test.skip(!on("S2") || !!cfg.allow?.palette, cfg.allow?.palette ? config("1.18", "allow.palette") : why("S2"));
-            await open(page, r);
-            const res = await c.offPalette(page);
-            test.skip(!res.applicable, decision("1.18", `the theme declares fewer than 4 colour tokens${res.unread ? ` (${res.unread} stylesheet(s) could not be read — cross-origin)` : ""}`));
-            hard(res.offenders);
-        });
-        test("1.19 native parts follow the theme (color-scheme, number spinners) [BQA 9]", async ({ page }) => {
-            test.skip(!on("K1"), why("K1"));
-            await open(page, r);
-            hard(await c.nativeSkin(page));
-        });
-        if (a.isPolicyPath(r, acc)) {
-            test("P1/P2 policy text spans its column, 'On this page' is sticky [BQA 8]", async ({ page }) => {
-                test.skip(!on("P1"), why("P1"));
-                await open(page, r);
-                hard(await a.policyLayout(page, { tocMobile: cfg.layout?.tocMobile || "auto" }));
-            });
-            test("P3 pages a policy names are links [BQA 8]", async ({ page }) => {
-                test.skip(!on("P3"), why("P3"));
-                await open(page, r);
-                soft(await a.policyCrossLinks(page), "page named but not linked");
-            });
-        }
-    });
-}
+import { readOrOpen, noteTally, readSnapshot } from "./snapshots.js";
+import "./collectors.js";
+import { cfg, acc, nfc, ROUTES, PUBLIC, AUTH, SIGNED_STORE, SIGNED_IN, STAGE, CATALOG, STRICT, on, why, fmt, hard, soft, open, ctxFor, twoWidths, desktopOnce, registerRoutes } from "./suites/acceptance.js";
+// the checks of every route (playwright/suites/acceptance.js): their own tests in the classic engine; in the page engine
+// (the default) they run inside the one page test of each route (page.spec.js) and this call registers nothing
+registerRoutes();
 /* ───────── site-wide ───────── */
+// 6.0.0: a list cut to a cap says so (a "not tested" note on the check) — never silent
+const capped = (id, all, cap, what) => { if (all.length > cap) test.info().annotations.push({ type: "not tested", description: `${id}: ${all.length - cap} ${what} over the cap of ${cap}: ${all.slice(cap).map((r) => r.path || r).slice(0, 12).join(", ")}${all.length - cap > 12 ? ", …" : ""}` }); return all.slice(0, cap); };
 test.describe("acceptance site-wide", () => {
     test.beforeEach(() => desktopOnce());
     test("1.17 one shape language: every button, field, card and badge shares the site's corners [BQA]", async ({ browser }) => {
         test.skip(!on("S1"), why("S1"));
         test.setTimeout(60_000 + ROUTES.length * 15_000);
         const shapes = [];
-        for (const route of ROUTES) {
-            const ctx = await ctxFor(browser, route.auth, route.role);
-            const page = await ctx.newPage();
-            await open(page, route.path);
-            shapes.push(...(await c.collectShapes(page, route.path)));
-            await ctx.close();
-        }
+        const tally = {};
+        // 6.0.0: what the page tests collected (playwright/snapshots.js); a route without a snapshot is opened here
+        for (const route of ROUTES)
+            shapes.push(...(await readOrOpen({ browser, info: test.info(), route, name: "shapes", open, collect: (page) => c.collectShapes(page, route.path), storage: route.auth ? storageFor(route.role) : undefined, tally })));
+        noteTally(test.info(), tally);
         const shape = c.siteShape(shapes, cfg.design?.shape);
         test.skip(!shape, decision("1.17", "too few UI pieces to tell the site's shape (design.shape: rounded | sharp sets it)"));
         hard(c.shapeOutliers(shapes, shape));
@@ -269,7 +86,7 @@ test.describe("acceptance site-wide", () => {
     test("A10 a signed-in area does not render to a visitor who may not see it (signed out; admin pages as other roles) [BQA 11]", async ({ browser }) => {
         test.skip(!on("A10"), why("A10"));
         const AREA = /^\/(admin|dashboard|settings|account|wallet|billing|orders|onboarding)(\/|$)/;
-        const cands = [...new Map([...AUTH, ...PUBLIC.filter((r) => AREA.test(r.path)), ...(cfg.roles || []).flatMap((x) => (x.authRoutes || []).map((path) => ({ path, auth: true, role: x.name })))].map((r) => [r.path, r])).values()].filter((r) => !/\[/.test(r.path)).slice(0, 25);
+        const cands = capped("A10", [...new Map([...AUTH, ...PUBLIC.filter((r) => AREA.test(r.path)), ...(cfg.roles || []).flatMap((x) => (x.authRoutes || []).map((path) => ({ path, auth: true, role: x.name })))].map((r) => [r.path, r])).values()].filter((r) => !/\[/.test(r.path)), Number(acc.a10Routes ?? 40), "route(s)");
         test.skip(!cands.length, decision("A10", "no signed-in or account routes found"));
         test.setTimeout(60_000 + cands.length * 15_000);
         const out = [];
@@ -378,7 +195,7 @@ test.describe("acceptance site-wide", () => {
         const allowAll = await a.allowAllNothingOptional(page, { acc });
         // accept everything, then browse: whatever loads now is what the site really uses
         await page.locator("button, a").filter({ hasText: /^\s*(accept( all)?|allow all|agree)\s*$/i }).first().click().catch(() => { });
-        for (const r of PUBLIC.slice(0, 8))
+        for (const r of capped("C2", PUBLIC, Number(acc.c2Routes ?? 8), "public page(s) not browsed after accepting"))
             await page.goto(r.path, { waitUntil: "networkidle" }).catch(() => { });
         const loaded = [...hosts];
         const out = [];
@@ -401,15 +218,25 @@ test.describe("acceptance site-wide", () => {
         ].filter((v) => !/\[/.test(v.path));
         test.setTimeout(120_000 + visits.length * 15_000);
         const controls = [], items = [], pages = [], footers = [], forms = [], nav = [], orders = new Map();
+        let fromSnap = 0;
         for (const v of visits) {
-            const ctx = await ctxFor(browser, v.auth, v.role);
-            const page = await ctx.newPage();
-            await open(page, v.path);
+            // 6.0.0: the page test's snapshot of this route for this audience, when there is one
+            const sn = readSnapshot(test.info().project.name, { path: v.path, auth: v.auth, role: v.role });
+            const snapOk = sn?.collected?.controls && !("error" in sn.collected.controls) && sn.collected.landed && !("error" in sn.collected.landed);
+            let landedUrl, got0 = null;
+            if (snapOk) { fromSnap++; landedUrl = sn.collected.landed.value; got0 = sn.collected.controls.value; }
+            else {
+                const ctx = await ctxFor(browser, v.auth, v.role);
+                const page = await ctx.newPage();
+                await open(page, v.path);
+                landedUrl = page.url();
+                got0 = await nf.collectControls(page).catch(() => null);
+                await ctx.close();
+            }
             // a page that sent this visitor to sign-in (or home) is not this page for this audience: it is read where it landed
-            const landed = (() => { try { return new URL(page.url()).pathname.replace(/\/+$/, "") || "/"; } catch { return v.path; } })();
+            const landed = (() => { try { return new URL(landedUrl).pathname.replace(/\/+$/, "") || "/"; } catch { return v.path; } })();
             const moved = landed !== (v.path.split(/[?#]/)[0].replace(/\/+$/, "") || "/") && (isAuthPath(landed, acc) || landed === "/");
-            const got = moved ? null : await nf.collectControls(page).catch(() => null);
-            await ctx.close();
+            const got = moved ? null : got0;
             if (moved) { test.info().annotations.push({ type: "not tested", description: `N7–N11: ${v.path} (${v.audience}) redirected to ${landed}` }); continue; }
             if (!got) { test.info().annotations.push({ type: "not tested", description: `N7: ${v.path} (${v.audience}) could not be read` }); continue; }
             const tag = (x) => ({ ...x, route: v.path, audience: v.audience });
@@ -429,6 +256,8 @@ test.describe("acceptance site-wide", () => {
                 if (o) (orders.get(o.key) || orders.set(o.key, { ...o, at: [] }).get(o.key)).at.push(`${v.path}${v.auth ? " (signed in)" : ""}`);
             }
         }
+        if (fromSnap)
+            test.info().annotations.push({ type: "snapshot", description: `${fromSnap} of ${visits.length} visit(s) read from the page tests' snapshots` });
         const out = [];
         if (on("N7")) out.push(...NF.destinationLabels(controls, { pages, conf: nfc }));
         if (on("N8")) out.push(...NF.synonymDrift(items, { conf: nfc }));
@@ -525,12 +354,24 @@ test.describe("acceptance site-wide", () => {
         test.skip(!on("D1"), why("D1"));
         test.setTimeout(120_000 + ROUTES.length * 10_000);
         const links = new Map();
+        const tally = {};
         for (const route of ROUTES) {
-            const ctx = await ctxFor(browser, route.auth, route.role);
-            const page = await ctx.newPage();
-            await page.goto(route.path, { waitUntil: "domcontentloaded" }).catch(() => { });
-            const base = new URL(page.url()).origin;
-            for (const h of await page.$$eval("a[href]", (as) => as.map((x) => x.href)).catch(() => [])) {
+            // 6.0.0: the links the route's page test read (after the page settled: links a client render adds count too)
+            const sn = readSnapshot(test.info().project.name, route);
+            let hrefs, landed;
+            if (sn?.collected?.links && !("error" in sn.collected.links)) { hrefs = sn.collected.links.value; landed = sn.collected.landed?.value || ""; tally.snapshot = (tally.snapshot || 0) + 1; }
+            else {
+                const ctx = await ctxFor(browser, route.auth, route.role);
+                const page = await ctx.newPage();
+                await page.goto(route.path, { waitUntil: "domcontentloaded" }).catch(() => { });
+                landed = page.url();
+                hrefs = await page.$$eval("a[href]", (as) => as.map((x) => x.href)).catch(() => []);
+                await ctx.close();
+                tally.loaded = (tally.loaded || 0) + 1;
+            }
+            let base;
+            try { base = new URL(landed).origin; } catch { base = new URL(test.info().project.use.baseURL || "http://localhost").origin; }
+            for (const h of hrefs) {
                 try {
                     const u = new URL(h);
                     if (u.origin === base && !/log-?out|sign-?out|\/api\//i.test(u.pathname) && !links.has(u.pathname))
@@ -538,8 +379,8 @@ test.describe("acceptance site-wide", () => {
                 }
                 catch { }
             }
-            await ctx.close();
         }
+        noteTally(test.info(), tally);
         const dead = [];
         for (const [path, from] of links) {
             const res = await request.get(path, { maxRedirects: 5, failOnStatusCode: false }).catch(() => null);
@@ -665,7 +506,7 @@ test.describe("acceptance site-wide", () => {
             }
             // every link on the page (body too, not only the header) whose target is an auth page, and header controls
             // worded Sign in / Sign up (a modal opener has no href): "Start free" in the hero went to /signup (5.9.0)
-            const pages = [...AUTH.slice(0, 4), ...PUBLIC.filter((r) => !isAuthPath(r.path) && !/[:[]/.test(r.path)).slice(0, 8)];
+            const pages = [...capped("A5", AUTH, 4, "signed-in route(s)"), ...capped("A5", PUBLIC.filter((r) => !isAuthPath(r.path) && !/[:[]/.test(r.path)), 8, "public page(s)")];
             for (const r of pages) {
                 await open(page, r.path);
                 if (isAuthPath(new URL(page.url()).pathname))
@@ -680,7 +521,7 @@ test.describe("acceptance site-wide", () => {
         test("A7 tours and pop-ups show once and close [BQA 10]", async ({ page }) => {
             test.skip(!on("A7"), why("A7"));
             const out = [];
-            const pages = AUTH.slice(0, 3);
+            const pages = capped("A7", AUTH, 3, "signed-in route(s)");
             for (let round = 0; round < 2; round++) {
                 for (const r of pages) {
                     await open(page, r.path, { keepModal: true });
@@ -706,7 +547,7 @@ test.describe("acceptance site-wide", () => {
             test.skip(!on("2FA") || acc.twoFactor === "off", acc.twoFactor === "off" ? config("2FA", "acceptance.twoFactor: off") : why("2FA"));
             let claimed = false;
             if (acc.twoFactor === "if-claimed") {
-                for (const r of PUBLIC.slice(0, 15)) {
+                for (const r of capped("2FA", PUBLIC, 15, "public page(s) not read for a 2FA claim")) {
                     await page.goto(r.path).catch(() => { });
                     if (a.TWO_FA_RE.test(await a.pageText(page))) {
                         claimed = true;

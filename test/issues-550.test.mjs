@@ -245,7 +245,7 @@ await t("#5 FP1 (Compass: storage.json ENOENT): a roles-only project's default s
   const root = tmp("store");
   put(root, { "babysitter.config.json": JSON.stringify({ roles: [{ name: "buyer" }, { name: "specialist" }] }), ".babysitter/storage-specialist.json": "{}", ".babysitter/storage-buyer.json": "{}" });
   const code = `import { storageFor, defaultStorage, viewports } from ${JSON.stringify(join(TOOL, "playwright/project.js"))};
-console.log(JSON.stringify({ d: storageFor(), u: storageFor("user"), s: storageFor("specialist"), vp: viewports({}, { BABYSITTER_PROJECTS: "mobile-390,desktop-1440" }).map((v) => v.name), all: viewports({}, {}).length }));`;
+console.log(JSON.stringify({ d: storageFor(), u: storageFor("user"), s: storageFor("specialist"), vp: viewports({}, { BABYSITTER_PROJECTS: "mobile-390,desktop-1440", BABYSITTER_FULL_MATRIX: "1" }).map((v) => v.name), all: viewports({}, { BABYSITTER_FULL_MATRIX: "1" }).length, plan: viewports({}, {}).map((v) => v.width), classic: viewports({}, { BABYSITTER_ENGINE: "classic" }).length }));`;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { encoding: "utf8", env: { ...process.env, BABYSITTER_ROOT: root } });
   assert.equal(r.status, 0, r.stderr);
   const o = JSON.parse(r.stdout);
@@ -254,6 +254,9 @@ console.log(JSON.stringify({ d: storageFor(), u: storageFor("user"), s: storageF
   assert.equal(o.s, join(root, ".babysitter/storage-specialist.json"));
   assert.deepEqual(o.vp, ["mobile-390", "desktop-1440"]);
   assert.equal(o.all, 5);
+  // 6.0.0: the page engine's viewport plan is 390 + 768 + 1440 (768 sampled per template); --full-matrix / classic: 5
+  assert.deepEqual(o.plan, [390, 768, 1440]);
+  assert.equal(o.classic, 5);
   assert.match(readFileSync(join(TOOL, "bin/babysitter.mjs"), "utf8"), /BABYSITTER_PROJECTS/);
   rmSync(root, { recursive: true, force: true });
 });

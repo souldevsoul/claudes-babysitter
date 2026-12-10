@@ -1,0 +1,34 @@
+// 6.0.0: the collectors the site-wide tests read (playwright/snapshots.js). Each is the exact per-page call its
+// site-wide test made after opening a route — run once by the route's page test on its pristine load, at the
+// viewports the site-wide test runs at. Imported by page.spec.js (to collect) and by the site-wide specs (to fall back).
+import * as c from "./checks.js";
+import * as L from "./checks/layout.js";
+import * as Rh from "./checks/rhythm.js";
+import * as looks from "./checks/looks.js";
+import * as boxes from "./checks/boxes.js";
+import * as nf from "./checks/nav-flows.js";
+import { collector } from "./snapshots.js";
+import { loadConfig } from "./project.js";
+
+const cfg = loadConfig();
+const APP = L.appRoutes(cfg);
+const TWO = (p) => /mobile-390|desktop-1440/.test(p);
+const DESKTOP = (p) => /desktop-1440/.test(p);
+
+// the page as it was read: where it landed, its HTTP status is in the page test's open (layout.spec: >= 400 not compared)
+collector("landed", {}, async (page) => page.url());
+// babysitter.spec — site-wide consistency (one mobile, one desktop width)
+collector("signatures", { when: TWO }, (page, route) => c.collectSignatures(page, route.path));
+collector("roleLooks", { when: TWO }, (page, route) => looks.collectRoleLooks(page, route.path));
+collector("siteSignals", { when: TWO }, (page, route) => boxes.siteSignals(page, route.path));
+// layout.spec — site-wide layout (one mobile, one desktop width)
+collector("navParity", { when: TWO }, (page) => L.navParity(page, { appRoutes: APP }));
+collector("shellTops", { when: TWO }, (page) => Rh.shellTops(page).catch(() => ({ shell: null })));
+collector("twoColumnRule", { when: TWO }, (page) => Rh.twoColumnRule(page).catch(() => ({ rules: [] })));
+collector("headings", { when: TWO }, (page, route) => L.collectHeadings(page, route.path));
+// opens dropdowns: after the read-only checks of the page
+collector("dropdownMarks", { when: TWO, interactive: true }, async (page) => (await L.dropdowns(page, 6)).marks);
+// acceptance.spec — site-wide (desktop)
+collector("shapes", { when: DESKTOP }, (page, route) => c.collectShapes(page, route.path));
+collector("controls", { when: DESKTOP }, (page) => nf.collectControls(page));
+collector("links", { when: DESKTOP }, (page) => page.$$eval("a[href]", (as) => as.map((x) => x.href)));

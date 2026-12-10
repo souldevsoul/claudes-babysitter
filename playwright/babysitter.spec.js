@@ -11,177 +11,12 @@ import * as boxes from "./checks/boxes.js";
 import * as money from "./checks/money.js";
 import { loadConfig, loadRoutes, storageFor } from "./project.js";
 import { scope, config, decision } from "./skip.js";
-const cfg = loadConfig();
-const ROUTES = loadRoutes(cfg);
-const STRICT = process.env.STRICT !== "0";
-const allow = cfg.allow || {};
-const fmt = (list) => list.map((o) => `  • ${o.what} — ${o.where}`).join("\n");
-/**
- * Load, then wait for the network to go quiet for at most `idleCap` ms: a site with long-polling, analytics beacons or
- * a chat widget never reaches networkidle, and an unbounded networkidle wait held a page until the test timed out.
- */
-async function goto(page, route, idleCap = 8_000) {
-    await c.gotoStable(page, route);
-    await page.waitForLoadState("networkidle", { timeout: idleCap }).catch(() => { });
-}
-const open = opener("babysitter", async function open(page, route) {
-    await c.install(page);
-    await goto(page, route);
-    await page.waitForTimeout(800); // late fonts / hydration
-    if (await c.applyColorScheme(page))
-        await page.waitForTimeout(300); // class-based dark theme
-    await c.revealLazy(page); // reveal-on-scroll sections render as a reader sees them
-    // a modal open on arrival hides the page from every check behind it (parallel: ~75 failures from one notice): close it, report it once
-    await c.dismissArrivalModal(page);
-});
-const hard = (list) => expect(list, fmt(list)).toEqual([]);
-function soft(list, label) {
-    if (!list.length)
-        return;
-    if (STRICT)
-        expect(list, `${label}\n${fmt(list)}`).toEqual([]);
-    else
-        test.info().annotations.push({ type: "warning", description: `${label}\n${fmt(list)}` });
-}
-for (const route of ROUTES) {
-    describeRoute(route, `${route.auth ? `[signed-in${route.role ? `: ${route.role}` : ""}] ` : ""}${route.path}`, () => {
-        if (route.auth)
-            test.use({ storageState: storageFor(route.role) });
-        const r = route.path;
-        test("2.1 no horizontal scroll, nothing outside the viewport [P15 P16]", async ({ page }) => { await open(page, r); hard(await c.horizontalOverflow(page)); });
-        test("2.10 controls stay inside their card, and no container cuts them off [P16]", async ({ page }) => { await open(page, r); hard(await c.escapesBox(page)); });
-        test("2.14 text is shown in full: not cut by the screen edge or a box that clips, not spilling out of its button / badge / card, no truncated option [P16]", async ({ page }) => {
-            await open(page, r);
-            const { hard: list, eye } = await fit.textCutOff(page);
-            if (eye.length)
-                test.info().annotations.push({ type: "check by eye", description: fmt(eye) });
-            // 5.5.0 (Compass 7bouc8): a placeholder is text too
-            hard([...list, ...(await money.placeholderCut(page))]);
-        });
-        test("2.15 a shadow is not cut off by a box that clips [P16]", async ({ page }) => {
-            await open(page, r);
-            const { hard: list, eye } = await details.shadowClipped(page);
-            if (eye.length)
-                test.info().annotations.push({ type: "check by eye", description: fmt(eye) });
-            hard(list);
-        });
-        test("2.16 a pinned panel's scroll box ends on the screen [P16]", async ({ page }) => { await open(page, r); hard(await details.stuckScrollPastScreen(page)); });
-        test("6.13 a link in a sentence is not marked by colour alone (WCAG 1.4.1) [P34]", async ({ page }) => { await open(page, r); hard(await details.colourOnlyLinks(page)); });
-        // 5.5.0 — boxes, icons, the header (playwright/checks/boxes.js; Praxis, Kindred, Compass cards)
-        test("2.14 table cells and icons: text does not run into the next cell, icons are not cut or squeezed [P16]", async ({ page }) => { await open(page, r); hard([...(await boxes.cellSpill(page)), ...(await boxes.iconClipped(page))]); });
-        test("2.18 a rounded box does not scroll itself · 2.19 an empty box does not scroll · 2.20 a panel does not scroll sideways over nothing [P21 P16]", async ({ page }) => { await open(page, r); hard([...(await boxes.roundedScroller(page)), ...(await boxes.emptyScroller(page)), ...(await boxes.sidewaysScroll(page))]); });
-        test("2.24 an icon and its label have a gap [P16]", async ({ page }) => { await open(page, r); const g = await boxes.iconGap(page); soft(g.soft, "icon close to its label"); hard(g.hard); });
-        test("1.20 the header's word controls share one typeface · 3.5 a desktop header shows its navigation · 3.10 a burger beside the nav adds something [P04 P10]", async ({ page }, info) => {
-            test.skip((info.project.use.viewport?.width ?? 1440) < 1024, scope("1.20/3.5/3.10", "desktop widths (the header's full row)"));
-            await open(page, r);
-            const out = [...(await boxes.headerFaces(page))];
-            if ((cfg.layout || {}).desktopNav !== "menu")
-                out.push(...(await boxes.desktopHeaderNav(page)));
-            out.push(...(await boxes.burgerRepeatsNav(page)));
-            hard(out);
-        });
-        test("6.9 a focused field shows one ring (the frame's, not the inner input's) [P09]", async ({ page }) => { await open(page, r); hard(await boxes.innerFocusRing(page)); });
-        test("1.22 sibling cards have the same parts [P27]", async ({ page }) => { await open(page, r); soft(await boxes.siblingParts(page), "a card lacks a part its row has"); });
-        // 5.9.0 — tester misses (HOLDLINE, VETTED, WALKTHRU, SHORTLIST, 2026-12)
-        test("2.14 a picture or mockup is not cut by the card it sits in [P16]", async ({ page }) => { await open(page, r); soft(await boxes.visualClipped(page), "a picture cut by a box that clips"); });
-        test("2.25 every control has a 40×40 hit area on a phone [P57 WCAG 2.5.8]", async ({ page }, info) => {
-            test.skip((info.project.use.viewport?.width ?? 1440) > 430, scope("2.25", "phone widths (390 / 360)"));
-            await open(page, r);
-            const lay = cfg.layout || {};
-            const t = await boxes.tapTargets(page, { min: Number(lay.minTapTarget ?? 40), hardBelow: Number(lay.hardTapTarget ?? 32) });
-            soft(t.soft, "tap targets under the minimum");
-            hard(t.hard);
-        });
-        test("1.23 a CTA is not stretched across its column while its siblings hug their label [P27]", async ({ page }, info) => {
-            test.skip((info.project.use.viewport?.width ?? 1440) < 1024, scope("1.23", "desktop widths (a full-width CTA on a phone is the pattern)"));
-            await open(page, r);
-            hard(await boxes.stretchedButton(page));
-        });
-        test("2.26 a floating banner or toast bar sits in the middle [P16]", async ({ page }) => { await open(page, r); hard(await boxes.floatingOffCentre(page)); });
-        test("1.1 no native select/date/file/checkbox/radio [P01 P03 P50]", async ({ page }) => { await open(page, r); hard(await c.nativeControls(page)); });
-        test("6.4 text ≥12px, legible weight, contrast ≥4.5:1 (3:1 large) [P11 P34]", async ({ page }) => {
-            await open(page, r);
-            const { hard: list, eye } = await c.illegibleText(page, !!allow.lightWeights);
-            if (eye.length)
-                test.info().annotations.push({ type: "check by eye", description: fmt(eye) });
-            hard(list);
-        });
-        test("1.12 no emoji used as icons [P40]", async ({ page }) => {
-            test.skip(!!allow.emoji, config("1.12", "emoji allowed by babysitter.config.json"));
-            await open(page, r);
-            hard(await c.emoji(page));
-        });
-        test("6.10 raster images delivered at ≥2× (≥1.5× tolerated) [P56]", async ({ page }) => {
-            await open(page, r);
-            await page.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += innerHeight) {
-                scrollTo(0, y);
-                await new Promise((res) => setTimeout(res, 120));
-            } scrollTo(0, 0); });
-            await page.waitForTimeout(600);
-            hard(await c.lowResImages(page));
-        });
-        test("2.13 CLS < 0.1 [P43]", async ({ page }) => { await open(page, r); const v = await c.cls(page); expect(v, `cumulative layout shift ${v.toFixed(3)}`).toBeLessThan(0.1); });
-        test("3.3 exactly one h1 [P26]", async ({ page }) => { await open(page, r); expect(await c.h1Count(page)).toBe(1); });
-        test("3.5 active nav item has aria-current=page [P10]", async ({ page }) => {
-            await open(page, r);
-            const a = await c.activeNav(page);
-            test.skip(!a.applicable, decision("3.5", "no nav link points to this route"));
-            expect(a.ok, `nav link(s) for ${r} lack aria-current="page": ${a.where}`).toBe(true);
-        });
-        test("3.5 every width has navigation: hidden nav links come with a menu button [P10]", async ({ page }) => { await open(page, r); hard(await c.navReachable(page)); });
-        test("modal open on arrival: reported once, the other checks run behind it [arrival-modal]", async ({ page }) => {
-            await open(page, r);
-            const m = c.arrivalModalFindings(page.__bsArrival);
-            soft(m.soft, "a modal dialog is open on arrival");
-            hard(m.hard);
-        });
-        test("3.8 page loads scrolled to top [P52]", async ({ page }) => { await open(page, r); expect(await c.scrollY(page)).toBe(0); });
-        test("4.6 cookie banner does not cover navigation [P57]", async ({ page }) => { await open(page, r); hard(await c.cookieCovers(page)); });
-        test("4.6 cookie settings replace the banner, panel fits, its switches are drawn right [P19 P18]", async ({ page }) => { await open(page, r); hard(await c.cookieFlow(page)); });
-        test("4.8 a page translated by the browser survives its controls [P60]", async ({ page }) => { await open(page, r); hard(await c.translationSurvives(page)); });
-        test("1.11 logo link hugs the logo [P58]", async ({ page }) => { await open(page, r); hard(await c.logoLink(page)); });
-        test("2.6 cards in a row: equal height, CTAs and prices aligned, no double seams [P27 P55]", async ({ page }) => { await open(page, r); hard(await c.rowAlignment(page)); });
-        test("2.12 repeated rows keep column positions [P48]", async ({ page }) => { await open(page, r); soft(await c.repeatedRowColumns(page), "row columns shift"); });
-        test("2.3 tables keep every column on mobile [P16]", async ({ page }) => { await open(page, r); hard(await c.tableClipping(page)); });
-        test("5.1 scroll containers are not rounded [P21]", async ({ page }) => { await open(page, r); hard(await c.scrollbarRadius(page)); });
-        test("1.9 inputs visible at rest [P09]", async ({ page }) => { await open(page, r); hard(await c.inputVisibility(page)); });
-        test("1.4 button label stays readable on hover [P06]", async ({ page }) => {
-            await open(page, r);
-            const { hard: list, eye } = await c.hoverContrastDetailed(page);
-            if (eye.length)
-                test.info().annotations.push({ type: "check by eye", description: fmt(eye) });
-            hard(list);
-        });
-        test("1.18 tick boxes, radios and switches look checked when checked; switch thumbs sit in the track", async ({ page }) => { await open(page, r); hard(await c.checkedState(page)); });
-        test("1.2/5.2 dropdowns, menus and dialogs open on-screen without moving the header [P02 P18 P22]", async ({ page }) => { await open(page, r); hard(await c.interactiveStates(page)); });
-        test("6.12 dropdowns, menus, popovers, dialogs and accordions open and close with motion [P59]", async ({ page }) => { await open(page, r); hard(await c.overlayMotion(page)); });
-        test("6.12 overlays that appear by themselves (cookie banner, toast, promo bar, chat bubble) come and go with motion [P59]", async ({ page }) => {
-            // its own fresh load: frames are sampled from the first paint, and nothing dismissed earlier is remembered
-            test.setTimeout(90_000);
-            await c.install(page);
-            hard(await c.selfAppearingMotion(page, r));
-        });
-        test("6.12 animate-in / animate-out classes produce an animation [P59]", async ({ page }) => { await open(page, r); hard(await c.deadAnimationClasses(page)); });
-        test("3.5 the open mobile menu: legible, tappable, uncovered, covers the page, matches the theme [P10]", async ({ page }, info) => {
-            await open(page, r);
-            const m = await c.mobileMenu(page, !!allow.lightWeights);
-            test.skip(!m.applicable, (info.project.use.viewport?.width ?? 1440) >= 1024 ? scope("3.5", "the menu is a narrow-screen part") : decision("3.5", "no menu toggle at this width (3.5 nav reachability covers that)"));
-            if (m.eye.length)
-                test.info().annotations.push({ type: "check by eye", description: fmt(m.eye) });
-            if (m.soft.length) {
-                if (STRICT)
-                    expect.soft(m.soft, `open mobile menu\n${fmt(m.soft)}`).toEqual([]);
-                else
-                    test.info().annotations.push({ type: "warning", description: `open mobile menu\n${fmt(m.soft)}` });
-            }
-            hard(m.hard);
-        });
-        test("2.5 header nav items do not wrap [P35]", async ({ page }) => { await open(page, r); soft(await c.wrappedNavItems(page), "nav items wrap"); });
-        test("2.11 text is not covered by other elements [P49]", async ({ page }) => { await open(page, r); soft(await c.overlappingText(page), "overlapping text"); });
-        test("6.9 underline only on links [P54]", async ({ page }) => { await open(page, r); soft(await c.fakeLinks(page), "fake link affordance"); });
-        test("1.9 keyboard focus is visible [P09]", async ({ page }) => { await open(page, r); soft(await c.focusVisible(page), "missing focus ring"); });
-    });
-}
+import { readOrOpen, noteTally, allSnapshots } from "./snapshots.js";
+import "./collectors.js";
+import { cfg, ROUTES, STRICT, allow, fmt, goto, open, hard, soft, registerRoutes } from "./suites/babysitter.js";
+// the checks of every route (playwright/suites/babysitter.js): their own tests in the classic engine; in the page engine
+// (the default) they run inside the one page test of each route (page.spec.js) and this call registers nothing
+registerRoutes();
 /**
  * 6.12 — every interactive element animates what it shows, hides or changes (tabs, accordions, show-more, toggled
  * sections, chips, toasts, popovers, carousels, filters), on open and on toggling back; the clicked control's own state
@@ -213,7 +48,23 @@ test.describe("site-wide interactions", () => {
                 e.pages.push(route);
             g.set(k, e);
         };
-        const queue = [...ROUTES];
+        // 6.0.0: one route per interaction print (the same shell and the same controls in the page: the same menus,
+        // dialogs and toggles) — the others are listed as checked on that route, never dropped silently
+        const prints = new Map();
+        for (const sn of allSnapshots(info.project.name)) if (sn.fp?.print && sn.route) prints.set(`${sn.route.auth ? sn.route.role || "user" : "public"} ${sn.route.path}`, sn.fp.print);
+        const firstOf = new Map();
+        const sampled = [];
+        const skipKeys = new Set();
+        for (const route of ROUTES) {
+            const k = `${route.auth ? route.role || "user" : "public"} ${route.path}`;
+            const p = prints.get(k);
+            const pk = p ? `${route.auth ? route.role || "user" : "public"}|${p}` : null;
+            if (pk && firstOf.has(pk) && cfg.engine?.dedupe !== false) { skipKeys.add(k); sampled.push(`${route.path}: the same controls as ${firstOf.get(pk)} — clicked there (by design: once per page template)`); continue; }
+            if (pk) firstOf.set(pk, route.path);
+        }
+        if (sampled.length)
+            test.info().annotations.push({ type: "sampled", description: sampled.join("\n") });
+        const queue = ROUTES.filter((r) => !skipKeys.has(`${r.auth ? r.role || "user" : "public"} ${r.path}`));
         const timings = [];
         const worker = async () => {
             for (let route = queue.shift(); route; route = queue.shift()) {
@@ -291,13 +142,11 @@ test.describe("site-wide consistency", () => {
         test.skip(!/mobile-390|desktop-1440/.test(info.project.name), scope("*", "run at one mobile and one desktop width"));
         test.setTimeout(60_000 + ROUTES.length * 15_000);
         const sigs = [];
-        for (const route of ROUTES) {
-            const ctx = await browser.newContext({ ...info.project.use, storageState: route.auth ? storageFor(route.role) : undefined, baseURL: info.project.use.baseURL });
-            const page = await ctx.newPage();
-            await open(page, route.path);
-            sigs.push(...(await c.collectSignatures(page, route.path)));
-            await ctx.close();
-        }
+        const tally = {};
+        // 6.0.0: what the page tests collected (playwright/snapshots.js); a route without a snapshot is opened here
+        for (const route of ROUTES)
+            sigs.push(...(await readOrOpen({ browser, info, route, name: "signatures", open, collect: (page) => c.collectSignatures(page, route.path), storage: route.auth ? storageFor(route.role) : undefined, tally })));
+        noteTally(info, tally);
         const lim = { buttonRadii: 2, buttonFonts: 1, buttonHeights: 3, cardRadii: 3, cardStyles: 4, inputHeights: 2, inputRadii: 2, ...(cfg.consistency || {}) };
         const problems = [];
         const check = (label, list, max) => {
@@ -335,18 +184,16 @@ test.describe("site-wide consistency", () => {
         test.setTimeout(60_000 + ROUTES.length * 15_000);
         const items = [];
         const notTested = [];
+        const tally = {};
         for (const route of ROUTES) {
-            const ctx = await browser.newContext({ ...info.project.use, storageState: route.auth ? storageFor(route.role) : undefined, baseURL: info.project.use.baseURL });
-            const page = await ctx.newPage();
             try {
-                await open(page, route.path);
-                items.push(...(await looks.collectRoleLooks(page, route.path)));
+                items.push(...(await readOrOpen({ browser, info, route, name: "roleLooks", open, collect: (page) => looks.collectRoleLooks(page, route.path), storage: route.auth ? storageFor(route.role) : undefined, tally })));
             }
             catch (e) {
                 notTested.push(`${route.path}: ${String(e.message).split("\n")[0]}`);
             }
-            await ctx.close();
         }
+        noteTally(info, tally);
         if (notTested.length)
             test.info().annotations.push({ type: "not tested", description: notTested.join("\n") });
         const r = looks.roleLookOutliers(items, { radiusTolerance: Number(cfg.consistency?.radiusTolerance ?? 4) });
@@ -360,18 +207,16 @@ test.describe("site-wide consistency", () => {
         test.setTimeout(60_000 + ROUTES.length * 15_000);
         const list = [];
         const notTested = [];
+        const tally = {};
         for (const route of ROUTES) {
-            const ctx = await browser.newContext({ ...info.project.use, storageState: route.auth ? storageFor(route.role) : undefined, baseURL: info.project.use.baseURL });
-            const page = await ctx.newPage();
             try {
-                await open(page, route.path);
-                list.push(await boxes.siteSignals(page, route.path));
+                list.push(await readOrOpen({ browser, info, route, name: "siteSignals", open, collect: (page) => boxes.siteSignals(page, route.path), storage: route.auth ? storageFor(route.role) : undefined, tally }));
             }
             catch (e) {
                 notTested.push(`${route.path}: ${String(e.message).split("\n")[0]}`);
             }
-            await ctx.close();
         }
+        noteTally(info, tally);
         if (notTested.length)
             test.info().annotations.push({ type: "not tested", description: notTested.join("\n") });
         const r = boxes.siteSignalFindings(list);

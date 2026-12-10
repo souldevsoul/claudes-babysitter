@@ -46,11 +46,14 @@ npm run babysitter -- enable-hooks    # adoption → strict, once the audit is g
 npm run babysitter -- check --changed --format agent   # what a generator sees
 npm run babysitter -- fingerprint . --register         # theme fingerprint / look-alikes
 npm run babysitter -- content                          # static copy lint (every locale, JSX copy, email MX)
-npm run babysitter -- e2e                              # the full runtime run (every suite, viewport, language, role)
-npm run babysitter -- e2e --quick                      # fast profile while iterating: 390 + 1440
-npm run babysitter -- e2e --express                    # one page load per route × viewport × locale × role runs every check — same findings (docs/express.md)
-npm run babysitter -- e2e --express --changed          # only the routes your change reaches through the import graph (global inputs → every route)
-npm run babysitter -- e2e --fast                       # 390 + 1440 (768 on a sample), copy read once, express; what is left out is listed (docs/jev.md)
+npm run babysitter -- e2e                              # 6.0: locally the routes your change reaches (--changed); in CI every route (docs/speed.md)
+npm run babysitter -- e2e --full                       # every route: one load per route × viewport × role serves every suite, production build
+npm run babysitter -- e2e --full --full-matrix         # … at all five widths (360/390/768/1280/1440) instead of the viewport plan
+npm run babysitter -- e2e --server dev                 # against `next dev` (quick loops); --server build | url (baseURL) — docs/speed.md
+npm run babysitter -- e2e --classic                    # the 5.x reference: a fresh page and load for every check
+npm run babysitter -- e2e --express                    # the 5.x express engine: one load per route per suite file (docs/express.md)
+npm run babysitter -- e2e --quick                      # 390 + 1440 only
+npm run babysitter -- e2e --fast                       # the viewport plan + copy read once by the text pass; what is left out is listed (docs/jev.md)
 npm run babysitter -- text                             # the text pass: every route read once; copy rules + Jev (contradictions, one term per concept)
 npm run babysitter -- triage                           # Jev orders the last run's findings: likely real / unsure / likely noise, with the reason
 npm run babysitter -- fix-plan                         # the last run's findings grouped by cause, with files to change (--format agent: the fragments)
@@ -113,6 +116,22 @@ reaches and compares it with the customer's: the same words (≥ 80%), no role n
 here?" to the customer sign-up fail. Guildhall's `/signin?role=specialist` — the customer sign-in word for word — fails
 on all four. Settings: `forms.roleAuth` (role words, door words and selectors, explicit routes, threshold).
 Details: [`CHANGELOG.md`](CHANGELOG.md).
+
+## What changed in 6.0.0 (one load per page: the page engine)
+
+**Breaking.** `babysitter e2e` now runs the *page engine* by default: one Playwright test per route × viewport × role
+runs the per-route checks of every suite (UI, layout, acceptance, forms, content, states / languages) on ONE shared load
+of the page; a check that acts on the page gets a fresh load only when it left the page changed (hover / focus are put
+back and verified instead). The site-wide comparisons run after the page tests of their viewport and read what those
+collected, instead of opening every route again. Readiness is measured (load, a quiet network, fonts, an idle main
+thread, reveal animations finished) instead of slept. The defaults change with it: viewports 390 + 1440 for every route
+and 768 once per page template (`--full-matrix` for all five), a production build of the app (`server: "build"`;
+`--server dev` / `url`), DPR 1 (6.10 opens its own DPR 2 page), locally only the routes a change reaches (`--full` for
+all; CI runs all). Checks of the header / footer alone run once per distinct shell, the state walk and interaction
+checks once per page template (same controls), width-independent checks once per route (at the widest width) — each
+listed as by-design scope with the route or width it ran on. The 5.x behaviour is `e2e --classic`. Every phase and the
+slowest checks are timed in the summary and `.babysitter/timing.json`. See [docs/speed.md](docs/speed.md) and
+[`CHANGELOG.md`](CHANGELOG.md).
 
 ## What changed in 5.6.0 (express runs: one load per page, only what a change touches)
 
