@@ -273,8 +273,10 @@ export const edges = (page) => page.evaluate(() => {
     if (kids.length < 3) continue;
     const box = kids.map((k) => ({ k, r: k.getBoundingClientRect(), tilt: /rotate|matrix/.test(getComputedStyle(k).transform) && getComputedStyle(k).transform !== "none" }));
     // centred blocks (narrower, centre on the container's centre) have no start edge to share
-    const mid = cr.left + cr.width / 2;
-    const left = box.filter((b) => Math.abs(b.r.left + b.r.width / 2 - mid) > 4 || b.r.width >= cr.width - 2);
+    // (equal gaps on both sides; a block indented on one side only — margin-left: 8px — is not centred: its centre
+    // moves by half the indent, which the old "centre within 4 px" test took for centring)
+    const cl = cr.left + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth), crr = cr.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
+    const left = box.filter((b) => { const gl = b.r.left - cl, gr = crr - b.r.right; return !(gl > 2 && gr > 2 && Math.abs(gl - gr) <= 2); });
     if (left.length < 3) continue;
     const counts = new Map();
     for (const b of left) { const x = Math.round(b.r.left); counts.set(x, (counts.get(x) || 0) + 1); }

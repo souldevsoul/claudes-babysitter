@@ -69,7 +69,9 @@ export function claim(project, key, owner) {
     closeSync(fd);
     return { mine: true, owner };
   } catch {
-    try { return { mine: false, owner: JSON.parse(readFileSync(f, "utf8")).owner }; } catch { return { mine: false, owner: "another route" }; }
+    // the same route asking again is the same page test re-running the check on its own fresh page (express.js
+    // retry): it is still its claim. Without this the retry skipped itself as "checked there" and the check ran nowhere.
+    try { const prev = JSON.parse(readFileSync(f, "utf8")).owner; return { mine: prev === owner, owner: prev }; } catch { return { mine: false, owner: "another route" }; }
   }
 }
 

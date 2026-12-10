@@ -15,7 +15,7 @@ const PAGES = {
   "/r8": shell(list((i) => (i === 2 ? '<a href="/clean">Open</a>' : '<a class="btn" href="/clean">Open</a>'))),
   "/r15": shell(`<h2>Jobs (3)</h2>${list(() => "")}`.replace("<li style=\"display:flex;justify-content:space-between\">Item 3 </li>", "")),
   "/r16": shell(`<section><p>One</p><p>Two</p><ul style="margin-left:8px;padding:0">x</ul><p>Four</p></section>`),
-  "/r1": shell(`<h1>Long</h1><div style="height:3000px"></div><a href="/r1-target">to target</a>`).replace('<a href="/jobs"', '<a href="/r1-target"'),
+  "/r1": shell(`<h1>Long</h1><div style="height:3000px"></div><a href="/r1-target">to target</a>`).replace('<a href="/clean"', '<a href="/r1-target"'),
   "/r1-target": shell(`<h1>Target</h1><div style="height:3000px"></div><script>addEventListener("load",()=>setTimeout(()=>scrollTo(0,900),50))</script>`),
 };
 export function start(port = 0) {
