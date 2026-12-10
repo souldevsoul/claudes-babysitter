@@ -34,7 +34,10 @@ const ENGINE = engine();
 // DPR: 1 in the page engine (a 1440-wide page at DPR 2 is four times the pixels for every check that does not look at
 // pixels); 6.10 raster sharpness opens its own DPR 2 page. babysitter.config.json → deviceScaleFactor overrides.
 const DPR = Number(process.env.BABYSITTER_DPR || cfg.deviceScaleFactor || (ENGINE === "page" ? 1 : 2));
-const vpUse = (v, scheme) => ({ viewport: { width: v.width, height: v.height }, deviceScaleFactor: DPR, isMobile: v.width < 768, hasTouch: v.width < 768, colorScheme: scheme });
+// the Chromium channel lives on the Chromium projects, not in the shared `use`: a project's `channel: undefined` does
+// not clear an inherited one, and WebKit refused to launch with channel "chrome"
+const CHANNEL = process.env.PW_CHANNEL || "chrome";
+const vpUse = (v, scheme) => ({ channel: CHANNEL, viewport: { width: v.width, height: v.height }, deviceScaleFactor: DPR, isMobile: v.width < 768, hasTouch: v.width < 768, colorScheme: scheme });
 // A teardown project runs in full whatever the command line filters (Playwright: "setup and teardown always run in
 // full"), so `babysitter e2e` passes its filters for the site-wide tests here: BABYSITTER_SITE_FILES (spec names, or
 // "none"), BABYSITTER_SITE_GREP / BABYSITTER_SITE_GREP_INVERT (-g / -gv, or the failed tests of --last-failed).
@@ -78,7 +81,6 @@ export default defineConfig({
     reporter: [["list"], ["html", { open: "never", outputFolder: resolve(ROOT, ".babysitter/playwright-report") }], ["json", { outputFile: resolve(ROOT, ".babysitter/report.json") }]],
     use: {
         baseURL: process.env.BASE_URL || cfg.baseURL || "http://localhost:3000",
-        channel: process.env.PW_CHANNEL || "chrome",
         // express: a screenshot of whatever page the last check of a page test left open says nothing about the check
         // that failed (playwright/express.js)
         screenshot: ENGINE !== "classic" ? "off" : "only-on-failure",
@@ -86,6 +88,6 @@ export default defineConfig({
     projects: [
         ...toolProjects,
         ...webkitProjects,
-        ...(hasProductE2E ? [{ name: "product", testDir: productE2E, testMatch: testMatchFor(productSpecs.ours), use: { viewport: { width: 1440, height: 900 } } }] : []),
+        ...(hasProductE2E ? [{ name: "product", testDir: productE2E, testMatch: testMatchFor(productSpecs.ours), use: { channel: CHANNEL, viewport: { width: 1440, height: 900 } } }] : []),
     ],
 });
