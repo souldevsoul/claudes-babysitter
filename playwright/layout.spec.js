@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadConfig, loadRoutes, ROOT, authTag, storageFor } from "./project.js";
 import { scope, decision } from "./skip.js";
-import { readSnapshot } from "./snapshots.js";
+import { readSnapshot, fastRoutesFor } from "./snapshots.js";
 import "./collectors.js";
 import { cfg, ROUTES, STRICT, lay, APP, PRODUCT, notes, fmt, goto, open, hard, soft, registerRoutes } from "./suites/layout.js";
 // the checks of every route (playwright/suites/layout.js): their own tests in the classic engine; in the page engine
@@ -32,6 +32,7 @@ test.describe("site-wide layout", () => {
         const marks = [];
         const shells = [], cols = [];
         const notTested = [];
+        const fastDropdowns = [];
         let fromSnap = 0;
         for (const route of ROUTES) {
             // 6.0.0: what the route's page test collected (playwright/snapshots.js); without one the route is opened here
@@ -46,6 +47,7 @@ test.describe("site-wide layout", () => {
                 cols.push({ route: route.path, rules: got("twoColumnRule").value.rules });
                 heads.push(...got("headings").value);
                 for (const mk of got("dropdownMarks").value) marks.push({ ...mk, page: route.path });
+                if (got("dropdownMarks").fast) fastDropdowns.push(`${route.path} (as ${got("dropdownMarks").fast})`);
                 continue;
             }
             const ctx = await browser.newContext({ ...info.project.use, storageState: route.auth ? storageFor(route.role) : undefined, baseURL: info.project.use.baseURL });
@@ -72,6 +74,8 @@ test.describe("site-wide layout", () => {
         }
         if (fromSnap)
             test.info().annotations.push({ type: "snapshot", description: `${fromSnap} of ${ROUTES.length} route(s) read from the page tests' snapshots` });
+        if (fastDropdowns.length)
+            test.info().annotations.push({ type: "fast profile", description: `1.2 ticks on one side: dropdowns not opened on ${fastDropdowns.length} route(s) — the same page frame as a route where they were (--full opens them everywhere): ${fastDropdowns.join(", ")}` });
         if (notTested.length)
             test.info().annotations.push({ type: "not tested", description: notTested.join("\n") });
         const rhythmAcross = [...Rh.shellTopsAcross(shells), ...Rh.twoColumnRulesAcross(cols)];
@@ -105,9 +109,12 @@ test.describe("site-wide layout", () => {
         test.skip(!/desktop-1440/.test(info.project.name), scope("*", "once per run"));
         // 6.0.0: the cap is reported, never silent (layout.moneyRoutes; 0 = every route)
         const cap = Number(lay.moneyRoutes ?? 40);
-        const list = cap > 0 ? ROUTES.slice(0, cap) : ROUTES;
-        if (list.length < ROUTES.length)
-            test.info().annotations.push({ type: "not tested", description: `B4 site-wide: ${ROUTES.length - list.length} route(s) over layout.moneyRoutes (${cap}) not compared: ${ROUTES.slice(list.length).map((r) => r.path).join(", ")}` });
+        const capped = cap > 0 ? ROUTES.slice(0, cap) : ROUTES;
+        if (capped.length < ROUTES.length)
+            test.info().annotations.push({ type: "not tested", description: `B4 site-wide: ${ROUTES.length - capped.length} route(s) over layout.moneyRoutes (${cap}) not compared: ${ROUTES.slice(capped.length).map((r) => r.path).join(", ")}` });
+        // 6.2.0 fast profile: the currency switch and the top-up dialog on one route per page frame and on the routes
+        // the change reaches (the prices of every route are still read by the page tests' money checks)
+        const list = fastRoutesFor(info.project.name, capped, info, "B4 site-wide");
         test.setTimeout(60_000 + list.length * 45_000);
         const records = [], prices = [], notTested = [], dialogFindings = [], wholes = [];
         for (const route of list) {

@@ -18,7 +18,7 @@ import { authPathsToCheck, authLinks, isAuthPath, stayed } from "../lib/auth-pag
 import * as nf from "./checks/nav-flows.js";
 import * as NF from "../lib/nav-flows.js";
 import { roleAuthConfig } from "../lib/role-auth.js";
-import { readOrOpen, noteTally, readSnapshot } from "./snapshots.js";
+import { readOrOpen, noteTally, readSnapshot, fastRoutesFor } from "./snapshots.js";
 import "./collectors.js";
 import { cfg, acc, nfc, ROUTES, PUBLIC, AUTH, SIGNED_STORE, SIGNED_IN, STAGE, CATALOG, STRICT, on, why, fmt, hard, soft, open, ctxFor, twoWidths, desktopOnce, registerRoutes } from "./suites/acceptance.js";
 // the checks of every route (playwright/suites/acceptance.js): their own tests in the classic engine; in the page engine
@@ -420,6 +420,9 @@ test.describe("acceptance site-wide", () => {
         // (money and policy pages always), signed in too, and the text of tab panels that are not open
         const max = Number(acc.currencyRoutes ?? 20);
         const plans = [false, ...(SIGNED_IN ? [true] : [])].map((auth) => ({ auth, ...a.currencyRoutePlan(auth ? AUTH : PUBLIC, { max, acc }) }));
+        // 6.2.0 fast profile: the currency is switched, then the representative route of each page frame and the
+        // routes the change reaches are read (lib/run-profile.js); --full reads every route
+        for (const p of plans) p.routes = fastRoutesFor(test.info().project.name, p.routes, test.info(), `M1 (${p.auth ? "signed in" : "public"})`);
         test.setTimeout(60_000 + acc.currencies.length * plans.reduce((s, p) => s + p.routes.length, 0) * 12_000);
         const out = [], notTested = [];
         for (const p of plans)

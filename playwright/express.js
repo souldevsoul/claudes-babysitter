@@ -37,6 +37,8 @@ import { engine } from "../lib/engine.js";
 import { routeKey } from "../lib/route-selection.js";
 import * as SNAP from "./snapshots.js";
 import { because } from "../lib/skip-kinds.js";
+import { isFast, isInteractive, phaseOfClass, fastSkipText } from "../lib/run-profile.js";
+import { tabsOf, batches, pool, makeGuard, tabsLogger } from "../lib/tabs.js";
 
 // 6.0.0: the page engine (default) is express mode with one page test per route for EVERY suite (page.spec.js);
 // "express" is the 5.x mode (one page test per route per suite file); "classic" a fresh page per check.
@@ -46,6 +48,9 @@ export const EXPRESS = ENGINE !== "classic";
 import { CONTAINER_TITLE } from "../lib/express-title.js";
 export { CONTAINER_TITLE };
 const CACHE = EXPRESS && process.env.BABYSITTER_EXPRESS_CACHE !== "0";
+// 6.2.0 tabs mode (lib/tabs.js): page engine only; off (1) unless --tabs / run.tabs
+const TABS = PAGE_ENGINE ? tabsOf(process.env, (() => { try { return loadConfig(); } catch { return {}; } })()) : 1;
+const TAB_GUARD = makeGuard({ log: tabsLogger(resolve(STATE_DIR, "tabs.log")) });
 const DEBUG = !!process.env.BABYSITTER_EXPRESS_DEBUG;
 const SELF = fileURLToPath(import.meta.url);
 
@@ -79,8 +84,13 @@ function phaseOf(file, rule) {
   if (rule.synthetic) return rule.synthetic === "snapshot" ? -1 : 2.5;
   const p = profile()[ruleKey(file, rule.title)];
   if (p?.own) return 3;
-  if (p && typeof p.dirty === "number") return p.dirty >= 0.5 ? actTier(rule.title) : 1;
   if (FIRST.some((r) => r.test(rule.title))) return 0;
+  // 6.2.0: the class read from the check's code (lib/run-profile.js): pure reads, reads at another width, hover /
+  // focus, open / close, navigate. A read-only check the last run saw leave the page changed (it stamps the DOM) goes
+  // after the pure reads, so it does not cost them a reload.
+  const cls = phaseOfClass(rule.title);
+  if (cls !== null) return cls === 1 && p && typeof p.dirty === "number" && p.dirty >= 0.5 ? 1.4 : cls;
+  if (p && typeof p.dirty === "number") return p.dirty >= 0.5 ? actTier(rule.title) : 1;
   return ACTS.some((r) => r.test(rule.title)) ? actTier(rule.title) : 1;
 }
 
@@ -183,8 +193,12 @@ const shimExpect = new Proxy(baseExpect, {
 // own file and line); while a per-route describe is collected, and while a page test runs its checks, the shims.
 export let test = base;
 export let expect = baseExpect;
-const withShims = (fn) => { test = shimTest; expect = shimExpect; try { return fn(); } finally { test = base; expect = baseExpect; } };
-const withShimsAsync = async (fn) => { test = shimTest; expect = shimExpect; try { return await fn(); } finally { test = base; expect = baseExpect; } };
+// 6.2.0: counted — in tabs mode several page tests run at once in one worker; the shims stay until the last one ends
+let SHIMS = 0;
+const shimsOn = () => { SHIMS++; test = shimTest; expect = shimExpect; };
+const shimsOff = () => { if (--SHIMS <= 0) { SHIMS = 0; test = base; expect = baseExpect; } };
+const withShims = (fn) => { shimsOn(); try { return fn(); } finally { shimsOff(); } };
+const withShimsAsync = async (fn) => { shimsOn(); try { return await fn(); } finally { shimsOff(); } };
 
 /**
  * The describe of one route's checks. Normal mode: test.describe (after the --changed route selection). Express: the
@@ -235,6 +249,8 @@ export function registerPages(suites, { extra = null } = {}) {
   }
   const byRoute = new Map();
   for (const g of groups) { const k = routeKey(g.route); if (!byRoute.has(k)) byRoute.set(k, []); byRoute.get(k).push(g); }
+  // 6.2.0 tabs mode (lib/tabs.js, off by default): n routes share one Playwright test and one browser, a context each
+  if (TABS > 1) return registerTabs([...byRoute.values()], extra);
   for (const list of byRoute.values()) {
     const route = list[0].route;
     const title = `page ${authTag(route)}${route.path}`;
@@ -254,6 +270,72 @@ export function registerPages(suites, { extra = null } = {}) {
     });
   }
   return byRoute.size;
+}
+/** The merged group of one route: the page engine's own steps, then every suite's checks. */
+function mergedGroup(list, extra) {
+  const route = list[0].route;
+  const title = `page ${authTag(route)}${route.path}`;
+  const merged = { route, title, rules: [], node: node(null, title), file: "page.spec.js", merged: true };
+  for (const g of [...(extra ? extra(route) : []), ...list]) for (const r of g.rules) merged.rules.push({ ...r, group: g, synthetic: r.synthetic || null, index: merged.rules.length });
+  return merged;
+}
+const FIXTURE_KEYS = ["acceptDownloads", "bypassCSP", "colorScheme", "deviceScaleFactor", "extraHTTPHeaders", "geolocation", "hasTouch", "httpCredentials", "ignoreHTTPSErrors", "isMobile", "javaScriptEnabled", "locale", "offline", "permissions", "proxy", "timezoneId", "userAgent", "viewport", "baseURL", "serviceWorkers"];
+/**
+ * 6.2.0 tabs mode: one Playwright test per batch of routes (lib/tabs.js batches: one audience, n at a time). The
+ * read-only part of each route's page test (its load, snapshot and the checks that only read) runs for the batch at
+ * once, each route in its own context of the worker's one browser; then each route's acting checks run one route at
+ * a time, its page brought to the front first. Each route still attaches its own express-results.json with its own
+ * container id, so the results, the cache and the summary read as one page test per route.
+ */
+function registerTabs(lists, extra) {
+  const all = lists.map((list) => ({ list, merged: mergedGroup(list, extra) }));
+  for (const batch of batches(all, TABS, (x) => (x.merged.route.auth ? x.merged.route.role || "user" : "public"))) {
+    const title = `page tabs ${batch.map((x) => `${authTag(x.merged.route)}${x.merged.route.path}`).join(" + ")}`;
+    const route0 = batch[0].merged.route;
+    base.describe(title, () => {
+      base.use(Object.assign({ serviceWorkers: "block" }, route0.auth ? { storageState: storageFor(route0.role) } : {}));
+      // Playwright reads the fixtures a test asks for from its parameter list: named one by one (no rest pattern)
+      base(CONTAINER_TITLE, async ({ browser, request, acceptDownloads, bypassCSP, colorScheme, deviceScaleFactor, extraHTTPHeaders, geolocation, hasTouch, httpCredentials, ignoreHTTPSErrors, isMobile, javaScriptEnabled, locale, offline, permissions, proxy, timezoneId, userAgent, viewport, baseURL, serviceWorkers, contextOptions }, info) => {
+        const fx = { acceptDownloads, bypassCSP, colorScheme, deviceScaleFactor, extraHTTPHeaders, geolocation, hasTouch, httpCredentials, ignoreHTTPSErrors, isMobile, javaScriptEnabled, locale, offline, permissions, proxy, timezoneId, userAgent, viewport, baseURL, serviceWorkers };
+        const opts0 = { ...(contextOptions || {}) };
+        for (const k of FIXTURE_KEYS) if (fx[k] !== undefined) opts0[k] = fx[k];
+        const started = Date.now();
+        // the routes of this project (the viewport plan leaves some out at 768: they are not page tests there)
+        const jobs = batch.filter((x) => !fastSkip(x.merged.route, info.project.name));
+        if (!jobs.length) base.skip(true, "scope: *: viewport plan: no route of this batch is checked at this width");
+        const titleOf = (x) => `${info.titlePath[0]} › ${x.merged.title} @ ${info.project.name}`;
+        shimsOn();
+        const opened = [];
+        try {
+          // read-only first, n routes at once (the memory guard can drop it to one)
+          const res = await pool(jobs.map((x) => async () => {
+            const opts = Object.assign({}, opts0, x.merged.route.auth ? { storageState: storageFor(x.merged.route.role) } : {}, ...x.list.flatMap((g) => g.node.uses));
+            const C = await openContainer(x.merged, { browser, request, opts }, info, { containerId: titleOf(x), started });
+            opened.push(C);
+            await runPhase(C, (r) => r.phase < 1.5);
+            return C;
+          }), () => TAB_GUARD.allowed(TABS));
+          // then what acts on the page, one route at a time, in front
+          const bad = [];
+          for (const C of res) {
+            if (!C || C.error) { if (C?.error) throw C.error; continue; }
+            await C.S.slot?.page?.bringToFront?.().catch(() => { });
+            C.front = true;
+            await runPhase(C, (r) => r.phase >= 1.5);
+            bad.push(...(await closeContainer(C)).map((r) => ({ ...r, where: C.group.title })));
+          }
+          if (bad.length) {
+            const lines = bad.map((r) => `  ✗ ${r.where}: ${r.title}\n${String(r.errors[0]?.message || "").replace(/\u001b\[[0-9;]*m/g, "").split("\n").filter(Boolean).slice(0, 4).map((l) => `      ${l}`).join("\n")}`);
+            throw new Error(`express: ${bad.length} check(s) failed on ${res.length} page(s) of this batch (each is reported as its own result in the run summary and findings.json)\n${lines.join("\n")}`);
+          }
+        } finally {
+          for (const C of opened) if (!C.closed) await C.S.closeSlot().catch(() => { });
+          shimsOff();
+        }
+      });
+    });
+  }
+  return lists.length;
 }
 /** A group of the page engine's own checks for a route (collected like a suite's describe). */
 export function syntheticGroup(route, title, rules) {
@@ -749,15 +831,21 @@ function gate(rule, real, shared) {
     const w = widest();
     if (w && project !== w && !project.startsWith(`${w}-`)) return because("scope", ruleId(title), `width-independent: checked once per route, at ${w} (--full-matrix runs it at every width)`);
   }
+  // 6.2.0 fast profile: an interactive check runs on its page frame's representative route and on the routes the
+  // change reaches; elsewhere it is a by-design scope skip naming where it ran (lib/run-profile.js)
+  const F = isFast() && shared.fast ? shared.fast : null;
+  if (F && !F.rep && !F.affected && isInteractive(title)) return fastSkipText({ id: ruleId(title), frameLabel: shared.fp?.frameLabel || shared.fp?.frame || "?", owner: F.owner, who: F.who });
   if (ENG.dedupe === false || !shared.fp) return null;
   const route = shared.route;
   const who = route.auth ? `[${route.role || "user"}]` : "signed out";
+  // a route the change reaches gets the whole interactive set on itself: no sampling by print or frame
+  const own = F && F.affected;
   const file = rule.group?.file || "";
   if (SHELL.some((r) => r.test(title)) && shared.fp.shell) {
     const cl = SNAP.claim(project, `shell|${shared.fp.shell}|${who}|${file}|${title}`, route.path);
     if (!cl.mine) return because("scope", ruleId(title), `the same header / footer / menu as ${cl.owner} (${who}) at this width: checked there, once per shell`);
   }
-  if (PRINT.some((r) => r.test(title)) && shared.fp.print) {
+  if (PRINT.some((r) => r.test(title)) && shared.fp.print && !own) {
     const cl = SNAP.claim(project, `print|${shared.fp.print}|${who}|${file}|${title}`, route.path);
     if (!cl.mine) return because("scope", ruleId(title), `the same controls as ${cl.owner} (${who}): its menus, dialogs and forms were walked there, once per page template`);
   }
@@ -766,7 +854,7 @@ function gate(rule, real, shared) {
   // walk opens are deduplicated site-wide by their DOM signature (checks/run.js), so what a skipped route adds is
   // its own content, which the read-only checks see on every route. engine.frameSample: 0 walks every route.
   const n = Number(ENG.frameSample ?? 2);
-  if (FRAMED.some((r) => r.test(title)) && shared.fp.frame && n > 0) {
+  if (FRAMED.some((r) => r.test(title)) && shared.fp.frame && n > 0 && !own) {
     const owners = [];
     for (let i = 0; i < n; i++) {
       const cl = SNAP.claim(project, `frame|${shared.fp.frame}|${who}|${file}|${title}|${i}`, route.path);
@@ -898,43 +986,60 @@ async function runRule(S, group, rule, real, base0, shared, own) {
   return rec;
 }
 
-async function runContainer(group, fx, info) {
-  const started = Date.now();
-  const containerId = `${info.titlePath.slice(0, -1).join(" › ")} @ ${info.project.name}`;
+/** Opens a page test's state (the first load comes with its first check). */
+async function openContainer(group, fx, info, { containerId = null, started = Date.now() } = {}) {
+  const t0 = Date.now();
+  containerId ??= `${info.titlePath.slice(0, -1).join(" › ")} @ ${info.project.name}`;
   const base0 = { timeout: info.timeout || 0, started, request: fx.request };
   const rules = selectRules(group, info, containerId);
-  if (!rules.length) base.skip(true, "scope: *: express: no check of this page matches the filter (-g / --last-failed)");
   const S = new Shared(fx.browser, info, group, fx.opts);
   const shared = { containerId, entry: CACHE ? X.readEntry(STATE_DIR, containerId) : null, merged: !!group.merged, route: group.route, fp: null };
-  const out = [];
-  const synth = [];
   await S.fresh(null, null);
-  try {
-    for (const rule of rules) {
-      const prof = profile()[ruleKey(info.titlePath[0], rule.title)];
-      let rec = await runRule(S, group, rule, info, base0, shared, !!prof?.own);
-      if (rec.retry && rec.status !== "timedOut") {
-        // it touched the page before opening it: run it again, from the start, on its own fresh page
-        const why = rec.retry;
-        rec = await runRule(S, group, rule, info, base0, shared, true);
-        rec.annotations.push({ type: "express", description: `ran on its own fresh page: it needs one (${why})` });
-      }
-      if (DEBUG) console.log(`[express] ${rule.title.slice(0, 60)} → ${rec.status} (${rec.served}${rec.cached ? ", cached" : ""}${rec.dirty ? `, left dirty: ${S.slot?.dirty}` : ""}) ${rec.ms}ms`);
-      // the page engine's own steps (the snapshot for the site-wide tests) are timed, not reported as checks
-      if (rule.synthetic) { synth.push({ title: rule.title, ms: rec.ms, status: rec.status, error: rec.errors?.[0]?.message || null }); continue; }
-      out.push(rec);
+  return { group, info, containerId, base0, rules, S, shared, out: [], synth: [], done: new Set(), t0, closed: false };
+}
+/** Runs the container's checks that `pick` selects, in order (each once). */
+async function runPhase(C, pick = () => true) {
+  const { S, group, info, base0, shared } = C;
+  for (const rule of C.rules) {
+    if (C.done.has(rule) || !pick(rule)) continue;
+    C.done.add(rule);
+    // tabs mode: an acting check runs with its page in front (hover, focus and animations are those of a visible tab)
+    if (TABS > 1 && C.front && rule.phase >= 1.5) await S.slot?.page?.bringToFront?.().catch(() => { });
+    const prof = profile()[ruleKey(info.titlePath[0], rule.title)];
+    let rec = await runRule(S, group, rule, info, base0, shared, !!prof?.own);
+    if (rec.retry && rec.status !== "timedOut") {
+      // it touched the page before opening it: run it again, from the start, on its own fresh page
+      const why = rec.retry;
+      rec = await runRule(S, group, rule, info, base0, shared, true);
+      rec.annotations.push({ type: "express", description: `ran on its own fresh page: it needs one (${why})` });
     }
-  } finally {
-    await S.closeSlot();
+    if (DEBUG) console.log(`[express] ${rule.title.slice(0, 60)} → ${rec.status} (${rec.served}${rec.cached ? ", cached" : ""}${rec.dirty ? `, left dirty: ${S.slot?.dirty}` : ""}) ${rec.ms}ms`);
+    // the page engine's own steps (the snapshot for the site-wide tests) are timed, not reported as checks
+    if (rule.synthetic) { C.synth.push({ title: rule.title, ms: rec.ms, status: rec.status, error: rec.errors?.[0]?.message || null }); continue; }
+    C.out.push(rec);
   }
-  const stats = { loads: S.loads, loadMs: S.loadMs, resets: S.resets, rules: out.length, cached: out.filter((r) => r.cached).length, own: out.filter((r) => r.served === "own page").length, ms: Date.now() - started, steps: synth };
+}
+/** Closes the container, attaches its results; → the checks that failed. */
+async function closeContainer(C) {
+  const { S, info, group, containerId, out, synth } = C;
+  if (!C.closed) { C.closed = true; await S.closeSlot(); }
+  // the checks are reported in their own order (as the page test without tabs would have)
+  out.sort((a, b) => C.rules.findIndex((r) => r.title === a.title) - C.rules.findIndex((r) => r.title === b.title));
+  const stats = { loads: S.loads, loadMs: S.loadMs, resets: S.resets, rules: out.length, cached: out.filter((r) => r.cached).length, own: out.filter((r) => r.served === "own page").length, ms: Date.now() - C.t0, steps: synth, ...(TABS > 1 ? { tabs: TABS } : {}) };
   const payload = { version: 1, containerId, file: relative(info.project.testDir, group.file), route: group.route, stats, rules: out.map(({ start, ...r }) => r) };
   await info.attach("express-results.json", { body: Buffer.from(JSON.stringify(payload)), contentType: "application/json" });
   if (CACHE) { try { X.writeEntry(STATE_DIR, containerId, out); } catch { } }
-  info.annotations.push({ type: "express", description: `${out.length} checks, ${S.loads} page load(s), ${stats.cached} cached, ${stats.own} on their own page` });
-  const bad = out.filter((r) => r.status === "failed" || r.status === "timedOut");
+  info.annotations.push({ type: "express", description: `${TABS > 1 ? `${group.title}: ` : ""}${out.length} checks, ${S.loads} page load(s), ${stats.cached} cached, ${stats.own} on their own page` });
+  return out.filter((r) => r.status === "failed" || r.status === "timedOut");
+}
+async function runContainer(group, fx, info) {
+  const C = await openContainer(group, fx, info);
+  if (!C.rules.length) { await C.S.closeSlot(); base.skip(true, "scope: *: express: no check of this page matches the filter (-g / --last-failed)"); }
+  try { await runPhase(C); }
+  finally { if (!C.closed) { C.closed = true; await C.S.closeSlot(); } }
+  const bad = await closeContainer(C);
   if (bad.length) {
     const lines = bad.map((r) => `  ✗ ${r.title}\n${String(r.errors[0]?.message || "").replace(/\u001b\[[0-9;]*m/g, "").split("\n").filter(Boolean).slice(0, 4).map((l) => `      ${l}`).join("\n")}`);
-    throw new Error(`express: ${bad.length} of ${out.length} check(s) failed on this page (each is reported as its own result in the run summary and findings.json)\n${lines.join("\n")}`);
+    throw new Error(`express: ${bad.length} of ${C.out.length} check(s) failed on this page (each is reported as its own result in the run summary and findings.json)\n${lines.join("\n")}`);
   }
 }

@@ -11,7 +11,7 @@ import * as boxes from "./checks/boxes.js";
 import * as money from "./checks/money.js";
 import { loadConfig, loadRoutes, storageFor } from "./project.js";
 import { scope, config, decision } from "./skip.js";
-import { readOrOpen, noteTally, allSnapshots } from "./snapshots.js";
+import { readOrOpen, noteTally, allSnapshots, fastRoutesFor } from "./snapshots.js";
 import "./collectors.js";
 import { cfg, ROUTES, STRICT, allow, fmt, goto, open, hard, soft, registerRoutes } from "./suites/babysitter.js";
 // the checks of every route (playwright/suites/babysitter.js): their own tests in the classic engine; in the page engine
@@ -64,7 +64,8 @@ test.describe("site-wide interactions", () => {
         }
         if (sampled.length)
             test.info().annotations.push({ type: "sampled", description: sampled.join("\n") });
-        const queue = ROUTES.filter((r) => !skipKeys.has(`${r.auth ? r.role || "user" : "public"} ${r.path}`));
+        // 6.2.0 fast profile: one route per page frame and the routes the change reaches (lib/run-profile.js)
+        const queue = fastRoutesFor(info.project.name, ROUTES.filter((r) => !skipKeys.has(`${r.auth ? r.role || "user" : "public"} ${r.path}`)), info, "6.12 clicks");
         const timings = [];
         const worker = async () => {
             for (let route = queue.shift(); route; route = queue.shift()) {
