@@ -87,6 +87,18 @@ try {
     assert.deepEqual(res2.skipped.map((s) => `${s.path}<${s.rep}`), ["/privacy</terms", "/cookie-policy</terms"]);
     assert.equal(P.fastSiteRoutes(routes, (r) => frame[r.path], { env: { BABYSITTER_RUN_PROFILE: "full" } }).routes.length, routes.length);
   });
+  await t("group: the page frame by default; run.fastGroup template uses the repo's template, the frame where it has none", () => {
+    assert.equal(P.fastGroup({}, {}), "frame");
+    assert.equal(P.fastGroup({}, { run: { fastGroup: "template" } }), "template");
+    assert.equal(P.fastGroup({ BABYSITTER_FAST_GROUP: "frame" }, { run: { fastGroup: "template" } }), "frame");
+    const fp = { frame: "f1", frameLabel: "section.hero" };
+    const plan = { templates: [{ key: "site layout", routes: ["public /", "public /faq"] }] };
+    assert.deepEqual(P.fastGroupOf("public /faq", fp, plan, "frame"), { key: "f1", label: "section.hero" });
+    assert.deepEqual(P.fastGroupOf("public /faq", fp, plan, "template"), { key: "t:site layout", label: "template site layout" });
+    assert.deepEqual(P.fastGroupOf("public /x", fp, plan, "template"), { key: "f1", label: "section.hero" });
+    assert.equal(P.fastGroupOf("public /x", null, null, "frame"), null);
+    assert.match(P.fastSkipText({ id: "N12", frameLabel: "template site layout", owner: "/", who: "signed out" }), /this page's template site layout ran it on \//);
+  });
   await t("affected: a file of route keys, 'all', or none", () => {
     const d = mkdtempSync(join(tmpdir(), "bs-prof-")); dirs.push(d);
     const f = join(d, "a.json");

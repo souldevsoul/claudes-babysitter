@@ -270,6 +270,8 @@ switch (cmd) {
     const profileFlag = take("--profile");
     // 6.2.0 tabs mode (lib/tabs.js, off by default): n pages at once in one browser of one worker
     const tabsFlag = take("--tabs");
+    const groupFlag = take("--fast-group");
+    if (groupFlag && groupFlag !== true) { if (!["frame", "template"].includes(groupFlag)) { console.error("babysitter e2e: --fast-group frame | template"); process.exit(2); } env.BABYSITTER_FAST_GROUP = groupFlag; }
     const affectedFlag = take("--affected");
     const since = take("--since");
     // 6.0.0 timing: every phase of the run, written to .babysitter/timing.json and shown in the summary
@@ -459,7 +461,7 @@ switch (cmd) {
       env.BABYSITTER_AFFECTED = fa;
       affectedInfo = { all: !!res.all, routes: res.routes.map((x) => x.key), why: res.why };
       const list = res.all ? "every route (the change reaches them all)" : res.routes.length ? res.routes.map((x) => x.path).join(", ") : "none";
-      console.error(`babysitter e2e: profile fast (${prof.why}) — read-only checks on every route × viewport × role; interactive checks on one route per page frame, and on every route the change reaches: ${list} [${res.why}]. --full runs every check on every route.`);
+      console.error(`babysitter e2e: profile fast (${prof.why}) — read-only checks on every route × viewport × role; interactive checks on one route per page ${env.BABYSITTER_FAST_GROUP === "template" || (!env.BABYSITTER_FAST_GROUP && cfgA.run?.fastGroup === "template") ? "template" : "frame"}, and on every route the change reaches: ${list} [${res.why}]. --full runs every check on every route.`);
     } else console.error(`babysitter e2e: profile full (${prof.why}) — every check on every route.`);
     // 5.7.0: the text pass first — every route read once per locale × role; content.spec then skips what it covered.
     // On when Jev is (a token, jev.enabled, no --no-jev) or with --fast; --no-text keeps the old content.spec run.

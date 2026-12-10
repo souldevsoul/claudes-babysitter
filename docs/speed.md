@@ -6,8 +6,10 @@ against `next dev`, at DPR 2; every site-wide comparison opened every route agai
 every route. A 30-route product ran for hours. 6.0.0 changes how the same checks are fed, not what they check.
 
 ```bash
-npx --no babysitter e2e                      # local: the routes your change reaches (--changed), production build
-npx --no babysitter e2e --full               # every route (the default in CI: CI=true)
+npx --no babysitter e2e                      # 6.2.0: the fast profile — every route read-only, interactive checks
+                                             # on one route per page frame + the changed routes (docs/profiles.md)
+npx --no babysitter e2e --full               # the full profile: every check on every route (nightly / deploy CI)
+npx --no babysitter e2e --changed            # only the routes your change reaches
 npx --no babysitter e2e --full --full-matrix # every route at 360 / 390 / 768 / 1280 / 1440
 npx --no babysitter e2e --server dev         # against `next dev` on a free port (quick loops)
 npx --no babysitter e2e --classic            # the 5.x reference: a fresh page and load for every check
@@ -102,8 +104,9 @@ The build reads the product's own env files as Next.js does; nothing is pulled o
 
 ## What to run when
 
-- while working: `e2e` (the change's routes, dev or build server);
-- before a PR / release, after upgrading the tool, and in CI: `e2e --full`;
+- while working, before a push, in CI on push: `e2e` — the fast profile (6.2.0, [profiles.md](profiles.md)): read-only
+  checks on every route, interactive ones on one route per page frame and on the routes the change reaches;
+- nightly, after a deployment, before handing a build to testers, after upgrading the tool: `e2e --full`;
 - when a page engine result looks wrong: `e2e --full --classic` is the reference (the parity test
   `test/express-parity.test.mjs` runs classic, express and page on a fixture product and requires every classic finding
   in the page run, allowing only the by-design skips above);

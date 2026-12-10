@@ -12,7 +12,10 @@ import { open } from "./load.js";
 import { FRAME } from "./frame.js";
 import * as SNAP from "./snapshots.js";
 import "./collectors.js";
-import { isFast, isAffected, keyLabel } from "../lib/run-profile.js";
+import { isFast, isAffected, keyLabel, fastGroup, fastGroupOf } from "../lib/run-profile.js";
+import { fastPlan } from "../lib/fast-plan.js";
+import { loadConfig } from "./project.js";
+const FAST_GROUP = (() => { try { return fastGroup(process.env, loadConfig()); } catch { return fastGroup(); } })();
 import { routeKey } from "../lib/route-selection.js";
 import * as babysitter from "./suites/babysitter.js";
 import * as layout from "./suites/layout.js";
@@ -40,12 +43,15 @@ const snapshot = (route) => async ({ page }, info) => {
     if (fp && frame) { fp.frame = frame.key; fp.frameLabel = frame.label; }
     const st = containerState();
     if (st) st.fp = fp;
+    // 6.2.0 fast profile: the group the representative is chosen in (run.fastGroup: the page frame, or the template)
+    const grp = isFast() ? fastGroupOf(routeKey(route), fp, fastPlan(), FAST_GROUP) : null;
+    if (fp && grp) { fp.fastGroup = grp.key; fp.fastGroupLabel = grp.label; }
     // 6.2.0 fast profile: the first route of each page frame (per viewport × role) is its representative — the one
     // the interactive checks run on; a route the change reaches runs them too (lib/run-profile.js)
     if (st && isFast()) {
         const who = route.auth ? route.role || "user" : "public";
         const key = routeKey(route);
-        const cl = fp?.frame ? SNAP.claim(info.project.name, `fast-rep|${who}|${fp.frame}`, keyLabel(key)) : { mine: true, owner: keyLabel(key) };
+        const cl = grp ? SNAP.claim(info.project.name, `fast-rep|${who}|${grp.key}`, keyLabel(key)) : { mine: true, owner: keyLabel(key) };
         st.fast = { rep: cl.mine, owner: cl.owner, affected: isAffected(key), who: route.auth ? `[${who}]` : "signed out" };
     }
     const collected = await SNAP.runCollectors(page, route, info.project.name, false);

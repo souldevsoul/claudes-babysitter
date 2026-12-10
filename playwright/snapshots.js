@@ -91,7 +91,7 @@ export function claimOwner(project, key) {
  * claimed) and the routes the change reaches; the rest are listed in a "not tested" annotation of the test.
  */
 export function fastRoutesFor(project, routes, info = null, label = "") {
-  const frameOf = (r) => readSnapshot(project, r)?.fp?.frame || null;
+  const frameOf = (r) => { const fp = readSnapshot(project, r)?.fp; return fp?.fastGroup || fp?.frame || null; };
   const repOf = (r, f) => claimOwner(project, `fast-rep|${r.auth ? r.role || "user" : "public"}|${f}`);
   const res = fastSiteRoutes(routes, frameOf, { repOf });
   if (res.skipped.length && info) info.annotations.push({ type: "fast profile", description: `${label ? `${label}: ` : ""}${fastSiteNote(res.skipped)}` });

@@ -834,7 +834,7 @@ function gate(rule, real, shared) {
   // 6.2.0 fast profile: an interactive check runs on its page frame's representative route and on the routes the
   // change reaches; elsewhere it is a by-design scope skip naming where it ran (lib/run-profile.js)
   const F = isFast() && shared.fast ? shared.fast : null;
-  if (F && !F.rep && !F.affected && isInteractive(title)) return fastSkipText({ id: ruleId(title), frameLabel: shared.fp?.frameLabel || shared.fp?.frame || "?", owner: F.owner, who: F.who });
+  if (F && !F.rep && !F.affected && isInteractive(title)) return fastSkipText({ id: ruleId(title), frameLabel: shared.fp?.fastGroupLabel || shared.fp?.frameLabel || shared.fp?.frame || "?", owner: F.owner, who: F.who });
   if (ENG.dedupe === false || !shared.fp) return null;
   const route = shared.route;
   const who = route.auth ? `[${route.role || "user"}]` : "signed out";

@@ -2,6 +2,35 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.2.0 — run profiles: fast by default, full on demand; optional tabs (2026-12-10)
+
+**Fast profile (the default of `babysitter e2e`, the pre-push gate and CI on push)** — docs/profiles.md. Every
+read-only check runs on every route × viewport × role, on the route's one load; every interactive check (it clicks,
+hovers, focuses, types, scrolls, navigates or intercepts — 36 of the 115 per-route checks, classified from their code in
+`lib/run-profile.js`, a test keeps the list complete) runs on one representative route per page frame (the grouping of
+R11 and the state walk) per viewport × role, and in full on every route the change reaches (`lib/affected-routes.js`
+over the diff since the last full run, else since main; `--affected /a,/b | none | all`). Each interactive check not
+run is a by-design scope skip naming the route where it ran; the summary counts them. The site-wide tests that act on
+pages (M1, B4, the 6.12 clicks, 1.2's dropdown marks) visit the representative and affected routes. Checks on one load
+are ordered from their class: pure reads → reads at another width (2.5, R6, R7) → hover / focus → open / close →
+navigate, so a route with no interactive check never reloads.
+
+**Full profile**: `--full`, `--profile full`, CI on schedule / deployment_status / workflow_dispatch (the deploy
+workflow template runs `e2e --full`), `run.profile: "full"`. Everything on every route, as 6.1.1.
+
+**Breaking**: a local `e2e` no longer narrows to the changed routes (6.0.0's `--changed` default); it checks every
+route in the fast profile. `--changed` still narrows; `changedByDefault: true` restores the old default. `--full` now
+also means the full profile.
+
+**Freshness**: a fast run is fresh for the change it checked; a full run is wanted every `gate.fullEvery` days (1; 0
+off) — warn-only unless `gate.freshness: "block"`. `.babysitter/run-mode.json` records the profile, the affected routes
+and the last full run.
+
+**Tabs (optional, off)**: `--tabs [n]` (2, at most 4) / `run.tabs` — n pages at once in one browser of one worker, a
+context each; read-only work in parallel, acting checks one page at a time with the page brought to front; Chromium
+without background throttling; a memory guard drops to one tab below 25 % free memory or above 85 % swap
+(`.babysitter/tabs.log`). Uses more RAM; timing-dependent checks may be less stable.
+
 ## 6.1.1 — safe on production, the WALKTHRU false alarms, a faster page engine (2026-12-10)
 
 **Safety.** Babysitter runs only its own checks: the Playwright `testDir` is its own `playwright/` folder, resolved
