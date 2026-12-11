@@ -151,6 +151,27 @@ const cookie = (kind) => doc(`<p>Page.</p><div role="dialog" aria-label="Cookie 
   <p>We use cookies.</p>${kind === "choice" ? '<button class="m">Manage</button><button class="r">Reject all</button><button class="a">Accept all</button>' : kind === "notice" ? '<button class="o">OK</button>' : '<button class="a">Accept</button>'}</div>
   <script>for(const b of document.querySelectorAll(".cc button"))b.onclick=()=>{if(!b.classList.contains("m")){window.__choice=b.textContent;document.querySelector(".cc").remove()}}</script>`);
 
+// 6.4.1 states: a page whose first controls each open a panel (the per-page time goes there), then a carousel (QUOTEFIELD
+// PackLanyard) whose next slide carries 11 px labels — seen only after "Next pack" / "Previous pack"
+const carousel = (slide) => doc(`<h1>Pricing</h1>
+  ${Array.from({ length: 12 }, (_, i) => `<div class="tg"><button class="t${i}" aria-expanded="false" onclick="this.setAttribute('aria-expanded','true');this.nextElementSibling.hidden=false">Detail ${i + 1}</button><div class="pnl" hidden>Detail panel ${i + 1}: what the price covers, in plain words.</div></div>`).join("")}
+  <div class="lyc" role="region" aria-roledescription="carousel" aria-label="Packs">
+    <div class="track">${["Small repair", "Big repair", "Whole house"].map((n, i) => `<div class="slide${i ? "" : " on"}" role="button" tabindex="0" aria-roledescription="slide" aria-pressed="false" aria-label="${n} pack, ${i + 1} of 3. Press Enter to turn it over"><p class="nm">${n} pack</p><p class="lbl" style="font-size:${i === 1 ? slide : 13}px">No. 0${i + 1} · For your jobs</p></div>`).join("")}</div>
+    <button class="lyc-prev" aria-label="Previous pack">‹</button><button class="lyc-next" aria-label="Next pack">›</button>
+  </div>
+  <script>
+    for (const s of document.querySelectorAll(".slide")) s.onclick = () => { s.setAttribute("aria-pressed", "true"); s.querySelector(".nm").textContent = "Turned over: what the pack buys"; s.style.minHeight = "220px"; };
+    let at = 0; const sl = [...document.querySelectorAll(".slide")];
+    const show = (d) => { sl[at].classList.remove("on"); at = (at + d + sl.length) % sl.length; sl[at].classList.add("on"); };
+    document.querySelector(".lyc-prev").onclick = () => show(-1); document.querySelector(".lyc-next").onclick = () => show(1);
+  </script>`, {
+  head: `.tg{margin:8px 0}.tg button{font:600 15px system-ui;padding:10px 14px;border:1px solid #555;border-radius:8px;background:#fff;color:#111}
+  .pnl{width:320px;height:90px;margin-top:6px;padding:12px;border:1px solid #ccc;border-radius:8px}
+  .lyc{position:relative;margin-top:24px;padding:0 56px}.slide{display:none;width:240px;min-height:160px;padding:16px;border:1px solid #333;border-radius:12px;background:#f4f1ea}.slide.on{display:block}
+  .lbl{color:#333;font-family:ui-monospace,monospace}
+  .lyc-prev,.lyc-next{position:absolute;top:60px;width:44px;height:44px;border:1px solid #555;border-radius:50%;background:#fff;color:#111;font-size:20px}.lyc-prev{left:0}.lyc-next{right:0}`,
+});
+
 export const QF_PAGES = {
   "/qf-burger": burger(), "/qf-burger-stuck": burger({ closes: false }),
   "/qf-steps": steps(26),
@@ -178,5 +199,6 @@ export const QF_PAGES = {
   "/qf-doors": doors,
   "/qf-dial": dial(330), "/qf-dial-wide": dial(1000),
   "/qf-company": company(false), "/qf-company-real": company(true),
+  "/qf-carousel": carousel(11), "/qf-carousel-ok": carousel(13),
   "/qf-cookie": cookie("choice"), "/qf-cookie-notice": cookie("notice"), "/qf-cookie-accept": cookie("accept"),
 };

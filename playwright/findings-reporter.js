@@ -28,12 +28,26 @@ export function failedChecks(result) {
   return out;
 }
 
+/** 6.4.1: a site-wide test that passed with findings (playwright/express.js wrapSite) → its failed assertions. */
+export function siteFindings(test, result) {
+  const a = (result?.attachments || []).find((x) => x.name === "site-findings.json" && x.body);
+  if (!a || result.status !== "passed") return [];
+  try { return (JSON.parse(Buffer.from(a.body).toString("utf8")).errors || []).map((e) => ({ page: "site-wide", title: test.title, status: "failed", message: e.message })); } catch { return []; }
+}
+
 export default class FindingsReporter {
   constructor() { this.ids = new Set(); this.checks = 0; this.started = Date.now(); }
   printsToStdio() { return false; }
   onBegin(config) { this.config = config; }
   onTestEnd(test, result) {
-    if (test.title !== CONTAINER_TITLE) return;
+    if (test.title !== CONTAINER_TITLE) {
+      const site = siteFindings(test, result);
+      if (!site.length) return;
+      this.ids.add(test.id);
+      this.checks += 1;
+      process.stdout.write(`  ✗ site-wide "${test.title.slice(0, 70)}" @ ${test.parent?.project()?.name || ""} — findings (the test passed; no worker restart)\n`);
+      return;
+    }
     const bad = failedChecks(result);
     if (!bad.length) return;
     this.ids.add(test.id);

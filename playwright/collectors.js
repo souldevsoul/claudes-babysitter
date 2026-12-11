@@ -34,6 +34,17 @@ collector("dropdownMarks", { when: TWO, interactive: true }, async (page) => (aw
 // acceptance.spec — site-wide (desktop)
 collector("shapes", { when: DESKTOP }, (page, route) => c.collectShapes(page, route.path));
 collector("controls", { when: DESKTOP }, (page) => nf.collectControls(page));
+// 6.4.1: CO1 — the placeholder company details of the footer and the page's main text (it opened 9 pages itself: 51 s
+// on WALKTHRU); only the hits are stored
+export async function companyText(page) {
+    const { placeholderCompany } = await import("../lib/placeholders.js");
+    const parts = await page.evaluate(() => {
+        const txt = (e) => (e ? (e.innerText || "") : "");
+        return { foot: Array.from(document.querySelectorAll("footer, [role=contentinfo]")).map(txt).join("\n"), main: txt(document.querySelector("main") || document.body) };
+    }).catch(() => ({ foot: "", main: "" }));
+    return { foot: placeholderCompany(parts.foot), main: placeholderCompany(parts.main) };
+}
+collector("companyText", { when: DESKTOP }, (page) => companyText(page));
 // invariants.spec — R11 gaps per template, R14 auth layouts (one mobile, one desktop width)
 collector("gaps", { when: TWO }, (page) => inv.gaps(page));
 collector("authBox", { when: TWO }, (page, route) => (/^\/(sign-?in|sign-?up|log-?in|register|forgot|reset|auth)(\/|$)/i.test(route.path) ? inv.authBox(page) : null));

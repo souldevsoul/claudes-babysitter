@@ -199,14 +199,74 @@ const shimExpect = new Proxy(baseExpect, {
   },
 });
 
-// Live bindings: outside the express page code the specs get Playwright's own test / expect (their tests keep their
-// own file and line); while a per-route describe is collected, and while a page test runs its checks, the shims.
-export let test = base;
-export let expect = baseExpect;
+/* ───────── 6.4.1: site-wide tests — a finding does not fail the Playwright test ───────── */
+// A site-wide test (CO1, A10, the content and layout comparisons …) is a Playwright test of its own. When its check
+// failed, Playwright failed the test and restarted the worker (QUOTEFIELD 6.4.0: 9 site-wide tests with findings, a
+// worker start each). As for the page tests since 6.3.0: an assertion that failed (expect / expect.soft) is the test's
+// finding — recorded in a `site-findings.json` attachment and a "findings" annotation, the test passes at the
+// Playwright level, and lib/express-results.js reports it as the failed check it is (summary, findings.json, fix-plan,
+// exit code 1 via playwright/findings-reporter.js, which also adds it to .last-run.json for --last-failed). Anything
+// else thrown (a page that would not open, a TypeError, a timeout) still fails the test. Per-route tests of the classic
+// engine are unchanged. BABYSITTER_SITE_FINDINGS_FAIL=1 turns it off.
+export const SITE_FINDINGS = "site-findings.json";
+const siteAls = new AsyncLocalStorage();
+let IN_ROUTE = 0; // a classic per-route describe is being registered: its tests stay Playwright's own
+const siteSoft = (m, rec) => new Proxy(m, {
+  get(t, p) {
+    const v = t[p];
+    if (p === "not" || p === "resolves" || p === "rejects") return siteSoft(v, rec);
+    if (typeof v !== "function") return v;
+    return (...args) => {
+      try {
+        const r = v.apply(t, args);
+        if (r && typeof r.then === "function") return r.catch((e) => { rec.soft.push(e); });
+        return r;
+      } catch (e) { rec.soft.push(e); }
+    };
+  },
+});
+const siteExpect = new Proxy(baseExpect, {
+  get(t, p) {
+    if (p === "soft") return (actual, msg) => { const rec = siteAls.getStore(); return rec ? siteSoft(baseExpect(actual, msg), rec) : baseExpect.soft(actual, msg); };
+    return t[p];
+  },
+});
+const wrapSite = (fn) => {
+  if (typeof fn !== "function") return fn;
+  const w = async function (fixtures, info) {
+    const rec = { soft: [] };
+    let thrown = null;
+    await siteAls.run(rec, async () => { try { await fn(fixtures, info); } catch (e) { thrown = e; } });
+    if (thrown && !isFinding(thrown)) {
+      // a crash: fails the test; the findings recorded before it are said in its message
+      if (rec.soft.length && thrown instanceof Error) thrown.message += `\n\n(and ${rec.soft.length} finding(s) before the crash:\n${rec.soft.map(msgOf).join("\n")})`;
+      throw thrown;
+    }
+    const errors = [...rec.soft, ...(thrown ? [thrown] : [])];
+    if (!errors.length) return;
+    await info.attach(SITE_FINDINGS, { body: Buffer.from(JSON.stringify({ version: 1, title: info.title, errors: errors.map((e) => ({ message: msgOf(e) })) })), contentType: "application/json" });
+    info.annotations.push({ type: "findings", description: `${errors.length} assertion(s) failed (findings, reported as this check's result; the test passed — no worker restart)` });
+  };
+  // Playwright reads the fixtures a test asks for from its function's source: the wrapper shows the check's own
+  w.toString = () => fn.toString();
+  return w;
+};
+function siteTest(title, a, b) {
+  if (IN_ROUTE || process.env.BABYSITTER_SITE_FINDINGS_FAIL === "1") return base(title, a, b);
+  return typeof a === "function" ? base(title, wrapSite(a)) : base(title, a, wrapSite(b));
+}
+for (const k of Object.getOwnPropertyNames(base)) if (!(k in siteTest) || ["only"].includes(k)) { try { siteTest[k] = base[k]; } catch { } }
+siteTest.only = (title, a, b) => (typeof a === "function" ? base.only(title, wrapSite(a)) : base.only(title, a, wrapSite(b)));
+
+// Live bindings: outside the express page code the specs get Playwright's test / expect (their tests keep their own
+// file and line; 6.4.1: a site-wide test's finding does not fail it, above); while a per-route describe is collected,
+// and while a page test runs its checks, the shims.
+export let test = siteTest;
+export let expect = siteExpect;
 // 6.2.0: counted — in tabs mode several page tests run at once in one worker; the shims stay until the last one ends
 let SHIMS = 0;
 const shimsOn = () => { SHIMS++; test = shimTest; expect = shimExpect; };
-const shimsOff = () => { if (--SHIMS <= 0) { SHIMS = 0; test = base; expect = baseExpect; } };
+const shimsOff = () => { if (--SHIMS <= 0) { SHIMS = 0; test = siteTest; expect = siteExpect; } };
 const withShims = (fn) => { shimsOn(); try { return fn(); } finally { shimsOff(); } };
 const withShimsAsync = async (fn) => { shimsOn(); try { return await fn(); } finally { shimsOff(); } };
 
@@ -221,7 +281,7 @@ export function describeRoute(route, title, fn) {
   if (!isSelected(route)) return;
   // --fast / the default viewport plan: a route / project the plan leaves out is skipped with its reason (by design scope)
   const trim = trimFor(route);
-  if (!EXPRESS) return base.describe(title, () => { trim(); fn(); });
+  if (!EXPRESS) return base.describe(title, () => { trim(); IN_ROUTE++; try { fn(); } finally { IN_ROUTE--; } });
   if (collecting) throw new Error("express: describeRoute inside describeRoute");
   // page engine: the suite's spec file registers nothing per route; page.spec.js collects every suite's describes
   // (a spec of its own — not one of playwright/suites/ — keeps the express page test of its file: never left out)

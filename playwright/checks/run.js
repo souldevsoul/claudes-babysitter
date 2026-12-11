@@ -1177,7 +1177,14 @@ export async function stateChecks(page, { reload, opts = {}, maxOpeners = 15, ma
         await within(page.evaluate(c.ixProbe), 10_000);
         const cands = await within(page.evaluate(() => window.__bsIx.candidates(true)), 15_000, null);
         const picks = [...(cands?.picks || [])];
-        const rank = (p) => (WALLET_RE.test(p.text) ? 0 : /haspopup|combobox|menu|dialog/i.test(p.sig + p.where) ? 1 : 2);
+        // 6.4.1: the controls that change what a carousel, a tab set or a pager shows go first (at most PAGER_FIRST of
+        // them, a click and a read each): the slides they bring in are content the page hides until then, and on
+        // QUOTEFIELD /pricing the per-page time went to the cards and the dialogs before "Previous / Next pack" was
+        // reached, so the 11 px labels of the next slide were never seen. Then the top-up, then what opens a window.
+        const PAGER_FIRST = 6;
+        let pagers = 0;
+        for (const p of picks) p.first = !!p.pager && !p.shell && pagers++ < PAGER_FIRST;
+        const rank = (p) => (p.first ? 0 : WALLET_RE.test(p.text) ? 1 : /haspopup|combobox|menu|dialog/i.test(p.sig + p.where) ? 2 : 3);
         picks.sort((x, y) => rank(x) - rank(y));
         // 5.5.0 (Compass Add Credits, issue #5): states.wallet: false kept the top-up dialog shut, and its cut amount
         // hint and mixed number formats were never seen. Opening it is safe (every non-GET request is aborted): with
@@ -1229,6 +1236,15 @@ export async function stateChecks(page, { reload, opts = {}, maxOpeners = 15, ma
             const r = await page.evaluate(() => window.__bsIx.result()).catch(() => null);
             if (!r || !r.appeared.length) {
                 fresh = !r || (!r.disappeared.length && !r.state.length);
+                // 6.4.1: a slide that moves in by a transform (already "there", off to the side) appears to nothing —
+                // after a pager click the page is read as it now shows anyway
+                if (pick.pager && r) {
+                    fresh = false;
+                    const label = `after clicking "${pick.text.slice(0, 40)}": `;
+                    states.push(`clicked "${pick.text.slice(0, 40)}"`);
+                    for (const f of newIn(base, await measure(page, opts)))
+                        findings.push({ ...f, what: `${label}${f.what}`, where: f.where });
+                }
                 if (r) keep();
                 continue;
             }

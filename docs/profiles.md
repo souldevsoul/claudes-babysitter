@@ -1,3 +1,23 @@
+# 6.4.1 — what the 6.4.0 budget run lost, and the site-wide tests' fixed cost
+
+- **The state walk takes pager controls first.** Previous / Next, a carousel's dots and arrows, tabs (by label, by
+  `aria-roledescription="carousel"` or carousel / slider / swiper / embla classes, by `role=tab`) are walked before the
+  top-up and the windows (at most 6 per page), and the page is read after such a click even when a slide moved in by
+  a transform made nothing "appear". On QUOTEFIELD /pricing @390 the 6.4.0 walk spent `states.pageBudget` on the
+  carousel's card and the other controls before "Previous / Next pack"; the 11 px labels are found again.
+- **Site-wide tests no longer restart the worker on a finding** (docs/express.md, "Site-wide tests too").
+- **A10** reuses one context per audience and measures readiness; **CO1** reads the page tests' snapshots.
+
+**Measured** (QUOTEFIELD production, signed out, `--server url`, fast, `--workers 1`, `--affected none`, planned from
+the same 6.3.1 numbers as the 6.4.0 run): **16.5 min vs 18.0 min** (prepare 1.2 min, Playwright 15.3 min), 95 loads,
+213 interactive cells run / 252 not run (budget). Site-wide tests: 5.0 min from the first to the last (6.6 min in
+6.4.0), 225 s of test time (248 s); Playwright workers started 10 (22): the 12 site-wide tests with findings passed
+with them and restarted nothing. CO1 51 s → read from the snapshots (no longer among the slowest); A10 62 s → 55 s in
+the run, then 25.6 s alone on the same routes after the second change (the 600 ms wait only when content shows).
+Findings against the 6.4.0 run: 0 lost; the 6 pack labels on /pricing @390 are back ("after clicking \"Previous
+pack\" / \"Next pack\": text 11px … For pros / No. 07 / 5,250 credits / For your jobs / No. 02 / 1,030 credits");
+one more: C7 on mobile-390 ("Cookie policy" in the open cookie dialog does nothing), not seen by 6.4.0.
+
 # 6.4.0 — the fast budget: a whole run in ~20 minutes, one worker
 
 The owner's Mac runs one browser in one worker (parallel browsers fill RAM and swap). QUOTEFIELD's fast run took 51.4

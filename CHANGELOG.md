@@ -2,6 +2,52 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.4.1 — carousels first in the state walk; site-wide findings without a worker restart; cheaper A10 and CO1 (2026-12-11)
+
+**Lost finding back: the pack carousel on QUOTEFIELD /pricing at 390.** 6.3.1 reported 11 px pack labels after
+"Previous pack" / "Next pack"; 6.4.0 did not: the state walk took its controls in page order (top-up, then what opens a
+window, then the rest), opened the carousel's card first and ran out of its per-page time (`states.pageBudget`) before
+the arrows. The walk now takes the controls that change what a carousel, a slider, a tab set or a pager shows —
+Previous / Next (by label: "Next", "›", "Previous pack", "Go to slide 3"), a dot or an arrow inside a carousel
+(`aria-roledescription="carousel"`, carousel / slider / swiper / embla classes), a tab — **first** (up to 6 per page, a
+click and a read each), before the top-up and the windows, so the page's time cannot be spent before them. A slide
+that moves in by a transform makes nothing "appear": after such a click the page is read anyway. The slide itself (a
+card that turns over) is not one of them. Seeded fixture `/qf-carousel` (12 detail toggles before a carousel whose
+second slide has 11 px labels, a 20 s page budget): fires on 6.4.1, silent on 6.4.0; `/qf-carousel-ok` (13 px) stays
+silent.
+
+**Site-wide tests: a finding no longer fails the Playwright test** (docs/express.md). The 6.3.0 treatment of page tests
+now covers the site-wide tests (CO1, A10, the comparisons, the content tests …): a failed `expect` / `expect.soft` is
+recorded in a `site-findings.json` attachment and the test passes, so Playwright does not restart the worker after it.
+The finding is the same failed check as before in the summary, findings.json and fix-plan (`lib/express-results.js`),
+the run exits 1 (`playwright/findings-reporter.js`), and the test is added to `.last-run.json` so `--last-failed` runs
+it again. A crash (anything other than a failed assertion) still fails the test. `BABYSITTER_SITE_FINDINGS_FAIL=1`
+restores the old behaviour. Classic-engine per-route tests are unchanged.
+
+**A10** (a signed-in area does not render to a visitor): one context per audience instead of one per route, analytics
+answered in the browser, readiness measured (the load, a quiet network — the session check and the redirect it starts
+are requests — then, only when the area shows content, 600 ms for a late redirect and a second read) instead of `networkidle` + 1.5 s per route.
+**CO1** (placeholder company details): reads the page tests' snapshots (new collector `companyText`, desktop) instead of
+opening the home page and up to 8 legal / contact pages again; a route without a snapshot is opened as before.
+
+**doctor**: keys that start with `$` (`$comment`, `$note`) are notes in every map of the config — top level,
+`sampleParams`, `roles`, `facts`, `terms`, `acceptance.company` / `company` — not a param, a role, a fact or a company
+detail. **Theme look-alikes**: a fingerprint that read nothing (no primary colour, radius, fonts or background — `init`
+before the theme existed, a folder that is gone) resembles nothing; it was "100 % similar to guildhall / lantern /
+parley" because every empty entry matched every other on the one part they shared (no hue). Two fingerprints are now
+compared only on what both read, and only when that is at least half of the weight; an empty fingerprint is not
+registered (`init` says so), and `register` / `cleanRegistry` drop the empty entries already in a shared registry.
+
+**Measured** (QUOTEFIELD production, signed out, `--server url`, fast, `--workers 1`, `--affected none`, planned from
+the same 6.3.1 numbers as the 6.4.0 run): **16.5 min vs 18.0 min** (prepare 1.2 min, Playwright 15.3 min), 95 loads,
+213 interactive cells run / 252 not run (budget). Site-wide tests: 5.0 min from the first to the last (6.6 min in
+6.4.0), 225 s of test time (248 s); Playwright workers started 10 (22): the 12 site-wide tests with findings passed
+with them and restarted nothing. CO1 51 s → read from the snapshots (no longer among the slowest); A10 62 s → 55 s in
+the run, then 25.6 s alone on the same routes after the second change (the 600 ms wait only when content shows).
+Findings against the 6.4.0 run: 0 lost; the 6 pack labels on /pricing @390 are back ("after clicking \"Previous
+pack\" / \"Next pack\": text 11px … For pros / No. 07 / 5,250 credits / For your jobs / No. 02 / 1,030 credits");
+one more: C7 on mobile-390 ("Cookie policy" in the open cookie dialog does nothing), not seen by 6.4.0.
+
 ## 6.4.0 — the fast budget: a whole fast run in ~20 minutes in one worker (2026-12-11)
 
 QUOTEFIELD's fast run (6.3.1, one worker, production, signed out) took 51.4 min, 29.7 of them in the checks that act

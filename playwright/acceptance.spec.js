@@ -55,26 +55,23 @@ test.describe("acceptance site-wide", () => {
     // (acceptance.company, content.legalIdentity) do not make them real: config is not a whitelist for this rule.
     test("CO1 company details are real: no placeholder name, address or number in the footer, contact and legal pages [BQA 6]", async ({ browser }) => {
         test.skip(!on("CO1"), why("CO1"));
-        const { placeholderCompany } = await import("../lib/placeholders.js");
-        const legal = PUBLIC.filter((r) => !/\[/.test(r.path) && (a.isPolicyPath(r.path, acc) || /contact|about|imprint|impressum|legal|company|support/i.test(r.path)));
-        const pages = [PUBLIC[0]?.path || "/", ...capped("CO1", legal.map((r) => r.path).filter((p) => p !== (PUBLIC[0]?.path || "/")), 8, "legal / contact page(s) not read")];
+        const home = PUBLIC[0] || { path: "/", auth: false };
+        const legal = PUBLIC.filter((r) => !/\[/.test(r.path) && r.path !== home.path && (a.isPolicyPath(r.path, acc) || /contact|about|imprint|impressum|legal|company|support/i.test(r.path)));
+        const pages = [home, ...capped("CO1", legal, 8, "legal / contact page(s) not read")];
         test.setTimeout(60_000 + pages.length * 15_000);
-        const ctx = await ctxFor(browser, false);
-        const page = await ctx.newPage();
+        // 6.4.1: read from the page tests' snapshots (collector "companyText"); a route without one is opened here
+        const { companyText } = await import("./collectors.js");
+        const tally = {};
         const out = [];
-        for (const [i, path] of pages.entries()) {
-            await open(page, path);
-            const parts = await page.evaluate((withMain) => {
-                const txt = (e) => (e ? (e.innerText || "") : "");
-                const foot = Array.from(document.querySelectorAll("footer, [role=contentinfo]")).map(txt).join("\n");
-                return { foot, main: withMain ? txt(document.querySelector("main") || document.body) : "" };
-            }, i > 0).catch(() => ({ foot: "", main: "" }));
-            for (const [where, text] of [["footer", parts.foot], ["page", parts.main]])
-                for (const h of placeholderCompany(text))
+        for (const [i, route] of pages.entries()) {
+            const path = route.path;
+            const hits = await readOrOpen({ browser, info: test.info(), route, name: "companyText", open, collect: companyText, tally }).catch(() => ({ foot: [], main: [] }));
+            for (const [where, list] of [["footer", hits.foot || []], ["page", i > 0 ? hits.main || [] : []]])
+                for (const h of list)
                     if (!out.some((o) => o.text === h.text && o.where.endsWith(where === "footer" ? "footer" : path)))
                         out.push({ text: h.text, what: `placeholder ${h.kind} "${h.text}" — put the real company details in, or take the line out until there is an entity [CO1]`, where: where === "footer" ? `${path} footer` : path });
         }
-        await ctx.close();
+        noteTally(test.info(), tally);
         // the footer is the same on every page: report it once
         const seen = new Set();
         hard(out.filter((o) => { const k = o.where.endsWith("footer") ? `footer|${o.text}` : `${o.where}|${o.text}`; if (seen.has(k)) return false; seen.add(k); return true; }).map(({ text, ...o }) => o));
@@ -121,22 +118,42 @@ test.describe("acceptance site-wide", () => {
         test.setTimeout(60_000 + cands.length * 15_000);
         const out = [];
         const signIn = acc.auth.signIn;
+        // 6.4.1: one context per audience (not one per route), analytics answered in the browser, and readiness
+        // measured instead of slept: the load, a quiet network (the session check and the redirect it triggers are
+        // requests), then 600 ms for a redirect still to come — was networkidle + 1.5 s per route (QUOTEFIELD: 62 s)
+        const { blockAnalytics, trackRequests, pageReady } = await import("./load.js");
+        const ctxs = new Map();
+        const pageOf = async (role) => {
+            if (!ctxs.has(role)) {
+                const ctx = role ? await ctxFor(browser, true, role) : await ctxFor(browser, false);
+                await blockAnalytics(ctx);
+                const page = await ctx.newPage();
+                await c.install(page);
+                ctxs.set(role, { ctx, page });
+            }
+            return ctxs.get(role);
+        };
         const probe = async (r, role) => {
-            const ctx = role ? await ctxFor(browser, true, role) : await ctxFor(browser, false);
-            const page = await ctx.newPage();
-            await c.install(page);
-            const res = await page.goto(r.path, { waitUntil: "networkidle" }).catch(() => null);
-            await page.waitForTimeout(1500);
-            const at = new URL(page.url()).pathname;
+            const { ctx, page } = await pageOf(role);
+            if (!role) await ctx.clearCookies().catch(() => { });
+            const want = r.path.split("?")[0];
+            const tr = trackRequests(page);
+            const res = await page.goto(r.path, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
+            await pageReady(page, { tracker: tr, quiet: 500, quietCap: 6_000 });
+            tr.stop();
             const status = res ? res.status() : 0;
-            const shown = status && status < 400 && at === r.path.split("?")[0] && at !== signIn && !/log-?in|sign-?in/i.test(at) ? await a.areaContent(page) : { content: false };
-            await ctx.close();
+            const read = async () => { const at = new URL(page.url()).pathname; return status && status < 400 && at === want && at !== signIn && !/log-?in|sign-?in/i.test(at) ? await a.areaContent(page) : { content: false }; };
+            let shown = await read();
+            // content on screen: 600 ms more for a redirect still to come, then read again (no wait when nothing shows)
+            if (shown.content) { await page.waitForURL((u) => u.pathname !== want, { timeout: 600 }).catch(() => { }); shown = await read(); }
             if (shown.content) out.push({ id: "A10", what: `${r.path} renders its content to ${role ? `the "${role}" role` : "a signed-out visitor"} (HTTP ${status}, ${shown.chars} characters, ${shown.table ? "a table" : `${shown.stats} stat tiles`}) — redirect to sign-in, or answer 401 / 403 [A10, BQA 11]`, where: r.path });
         };
-        for (const r of cands) await probe(r, null);
-        // pages only the admin role reaches, opened as every other role
-        const roles = (cfg.roles || []).map((x) => x.name).filter((n) => !/admin/i.test(n) && existsSync(storageFor(n)));
-        for (const r of cands.filter((x) => /admin/i.test(x.role || "") || /^\/admin(\/|$)/.test(x.path))) for (const role of roles) await probe(r, role);
+        try {
+            for (const r of cands) await probe(r, null);
+            // pages only the admin role reaches, opened as every other role
+            const roles = (cfg.roles || []).map((x) => x.name).filter((n) => !/admin/i.test(n) && existsSync(storageFor(n)));
+            for (const r of cands.filter((x) => /admin/i.test(x.role || "") || /^\/admin(\/|$)/.test(x.path))) for (const role of roles) await probe(r, role);
+        } finally { for (const { ctx } of ctxs.values()) await ctx.close().catch(() => { }); }
         hard(out);
     });
     // 5.5.0 (Compass htmhfi): a language the switcher offers that does not switch is a failure, not a note in the summary

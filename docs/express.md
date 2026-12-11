@@ -52,6 +52,18 @@ annotation naming its failed checks.
   `expect` / `expect.soft` (an `ExpectError`); everything else is a crash (`crash: "error" | "timeout"` on the check's
   record). The crashed check is still reported as its own failed check, as before.
 
+### Site-wide tests too (6.4.1)
+
+A site-wide test (CO1, A10, the 1.3 / 3.7 / R11 comparisons, the content tests …) is a Playwright test of its own; when
+its assertion failed, Playwright failed it and restarted the worker. Since 6.4.1 it is treated like a page test:
+`test` from `playwright/express.js` wraps it, a failed `expect` / `expect.soft` is recorded in a `site-findings.json`
+attachment (and a `findings` annotation) and the test passes; `lib/express-results.js` reports it as the failed check
+it is (summary, `findings.json`, fix-plan), the findings reporter makes the run exit 1 and adds the test to
+`.last-run.json` (`--last-failed` runs it again). Anything else thrown — a page that would not open, a TypeError, a
+timeout — still fails the test (and restarts the worker). The per-route tests of the classic engine are unchanged.
+`BABYSITTER_SITE_FINDINGS_FAIL=1` restores the old behaviour. The test's location in Playwright's own report is
+`playwright/express.js` (the wrapper); the run summary files it under its spec.
+
 ### What keeps the checks from affecting each other
 
 - **A check gets the page its own open would have produced.** The spec's open function is served from the shared page
