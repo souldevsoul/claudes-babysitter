@@ -16,7 +16,9 @@ import { loadConfig, ROOT, STATE_DIR, viewports, TARGET } from "./project.js";
 import { engine, SETUP_SUFFIX, SITE_SUFFIX } from "../lib/engine.js";
 import { defaultWorkers } from "../lib/workers.js";
 import { installReadOnlyGuard } from "./guard.js";
+import { tabsOf, THROTTLE_ARGS } from "../lib/tabs.js";
 export const TOOL_TESTS = dirname(fileURLToPath(import.meta.url));
+const FINDINGS_REPORTER = join(TOOL_TESTS, "findings-reporter.js");
 const cfg = loadConfig();
 const schemes = cfg.colorSchemes?.length ? cfg.colorSchemes : ["light"];
 // 6.1.1: a target that is not this machine is read-only: every context of every worker is guarded (playwright/guard.js)
@@ -78,7 +80,9 @@ export default defineConfig({
     workers,
     // results land in the product, not inside the tool (node_modules / tools/ in package and vendor mode)
     outputDir: resolve(ROOT, ".babysitter/test-results"),
-    reporter: [["list"], ["html", { open: "never", outputFolder: resolve(ROOT, ".babysitter/playwright-report") }], ["json", { outputFile: resolve(ROOT, ".babysitter/report.json") }]],
+    // 6.3.0: findings-reporter first — a page test with failed checks passes (no worker restart) and this reporter
+    // makes the run fail and adds that page test to .last-run.json, as when the page test itself failed
+    reporter: [[FINDINGS_REPORTER], ["list"], ["html", { open: "never", outputFolder: resolve(ROOT, ".babysitter/playwright-report") }], ["json", { outputFile: resolve(ROOT, ".babysitter/report.json") }]],
     use: {
         baseURL: process.env.BASE_URL || cfg.baseURL || "http://localhost:3000",
         // express: a screenshot of whatever page the last check of a page test left open says nothing about the check
@@ -86,6 +90,8 @@ export default defineConfig({
         screenshot: ENGINE !== "classic" ? "off" : "only-on-failure",
         // a read-only target: a service worker's own requests would bypass the guard's routes
         ...(TARGET.readOnly ? { serviceWorkers: "block" } : {}),
+        // 6.2.0 tabs mode: pages that are not in front keep their timers, rendering and animations running
+        ...(ENGINE === "page" && tabsOf(process.env, cfg) > 1 ? { launchOptions: { args: THROTTLE_ARGS } } : {}),
     },
     projects: [
         ...toolProjects,

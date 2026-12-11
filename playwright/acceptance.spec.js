@@ -18,7 +18,7 @@ import { authPathsToCheck, authLinks, isAuthPath, stayed } from "../lib/auth-pag
 import * as nf from "./checks/nav-flows.js";
 import * as NF from "../lib/nav-flows.js";
 import { roleAuthConfig } from "../lib/role-auth.js";
-import { readOrOpen, noteTally, readSnapshot } from "./snapshots.js";
+import { readOrOpen, noteTally, readSnapshot, fastRoutesFor } from "./snapshots.js";
 import "./collectors.js";
 import { cfg, acc, nfc, ROUTES, PUBLIC, AUTH, SIGNED_STORE, SIGNED_IN, STAGE, CATALOG, STRICT, on, why, fmt, hard, soft, open, ctxFor, twoWidths, desktopOnce, registerRoutes } from "./suites/acceptance.js";
 // the checks of every route (playwright/suites/acceptance.js): their own tests in the classic engine; in the page engine
@@ -420,45 +420,53 @@ test.describe("acceptance site-wide", () => {
         // (money and policy pages always), signed in too, and the text of tab panels that are not open
         const max = Number(acc.currencyRoutes ?? 20);
         const plans = [false, ...(SIGNED_IN ? [true] : [])].map((auth) => ({ auth, ...a.currencyRoutePlan(auth ? AUTH : PUBLIC, { max, acc }) }));
+        // 6.3.0: exempt from the fast profile's sampling — M1 is about every page, so it reads every route in both
+        // profiles. Kept cheap: one context per audience for every currency, one switch per currency, then one read per
+        // route (no other check runs on these loads)
         test.setTimeout(60_000 + acc.currencies.length * plans.reduce((s, p) => s + p.routes.length, 0) * 12_000);
         const out = [], notTested = [];
         for (const p of plans)
             if (p.left)
                 notTested.push(`${p.left} ${p.auth ? "signed-in" : "public"} route(s) over acceptance.currencyRoutes (${max}) not visited`);
-        for (const code of acc.currencies) {
-            for (const { auth, routes } of plans) {
-                if (!routes.length)
-                    continue;
-                const ctx = await ctxFor(browser, auth);
-                const page = await ctx.newPage();
-                await open(page, routes[0].path);
-                // 6.1.1: on a read-only target a switcher that saves the choice with a POST is aborted — the choice never
-                // applies, and every page "shows the other currency". Not a finding: said as not tested.
-                const sent = [];
-                const onReq = (q) => { if (!/^(GET|HEAD|OPTIONS)$/i.test(q.method())) sent.push(`${q.method()} ${new URL(q.url()).pathname}`); };
-                page.on("request", onReq);
-                const chosen = await a.chooseCurrency(page, code);
-                await page.waitForTimeout(300);
-                page.off("request", onReq);
-                if (TARGET.readOnly && sent.length) {
-                    notTested.push(`M1 ${code} (${auth ? "signed in" : "public"}): choosing it sends ${[...new Set(sent)].join(", ")}, which a read-only target aborts — the choice cannot apply`);
-                    await ctx.close();
-                    continue;
+        const pages = new Map();
+        const pageFor = async (auth) => {
+            if (!pages.has(auth)) { const ctx = await ctxFor(browser, auth); pages.set(auth, { ctx, page: await ctx.newPage() }); }
+            return pages.get(auth).page;
+        };
+        try {
+            for (const code of acc.currencies) {
+                for (const { auth, routes } of plans) {
+                    if (!routes.length)
+                        continue;
+                    const page = await pageFor(auth);
+                    await open(page, routes[0].path);
+                    // 6.1.1: on a read-only target a switcher that saves the choice with a POST is aborted — the choice never
+                    // applies, and every page "shows the other currency". Not a finding: said as not tested.
+                    const sent = [];
+                    const onReq = (q) => { if (!/^(GET|HEAD|OPTIONS)$/i.test(q.method())) sent.push(`${q.method()} ${new URL(q.url()).pathname}`); };
+                    page.on("request", onReq);
+                    const chosen = await a.chooseCurrency(page, code);
+                    await page.waitForTimeout(300);
+                    page.off("request", onReq);
+                    if (TARGET.readOnly && sent.length) {
+                        notTested.push(`M1 ${code} (${auth ? "signed in" : "public"}): choosing it sends ${[...new Set(sent)].join(", ")}, which a read-only target aborts — the choice cannot apply, so the ${routes.length} route(s) were not read in ${code}`);
+                        continue;
+                    }
+                    if (!chosen) {
+                        out.push({ what: `could not pick ${code} in the currency switcher [M1]`, where: `header (${auth ? "signed in" : "public"})` });
+                        continue;
+                    }
+                    for (const r of routes) {
+                        await page.goto(r.path, { waitUntil: "networkidle" }).catch(() => page.goto(r.path).catch(() => { }));
+                        await page.waitForTimeout(800);
+                        const seen = [...(await a.currencyMentions(page).catch(() => [])), ...(await a.tabCurrencyMentions(page).catch(() => []))];
+                        for (const m of a.foreignCurrency(seen, code, acc.currencies))
+                            out.push({ what: `${code} chosen, page shows "${m.text}" [M1, BQA 9]`, where: `${r.path} ${m.where}` });
+                    }
                 }
-                if (!chosen) {
-                    out.push({ what: `could not pick ${code} in the currency switcher [M1]`, where: `header (${auth ? "signed in" : "public"})` });
-                    await ctx.close();
-                    continue;
-                }
-                for (const r of routes) {
-                    await page.goto(r.path, { waitUntil: "networkidle" }).catch(() => page.goto(r.path).catch(() => { }));
-                    await page.waitForTimeout(800);
-                    const seen = [...(await a.currencyMentions(page).catch(() => [])), ...(await a.tabCurrencyMentions(page).catch(() => []))];
-                    for (const m of a.foreignCurrency(seen, code, acc.currencies))
-                        out.push({ what: `${code} chosen, page shows "${m.text}" [M1, BQA 9]`, where: `${r.path} ${m.where}` });
-                }
-                await ctx.close();
             }
+        } finally {
+            for (const { ctx } of pages.values()) await ctx.close().catch(() => { });
         }
         if (notTested.length)
             test.info().annotations.push({ type: "not tested", description: notTested.join("\n") });
