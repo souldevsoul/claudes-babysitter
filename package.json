@@ -35,7 +35,7 @@
     "test:update": "node test/update.test.mjs",
     "test:skips": "node test/skip-report.test.mjs",
     "test:seeded": "node test/seeded-defects.test.mjs && node test/seeded-browser.test.mjs",
-    "test:profile": "node test/run-profile.test.mjs",
+    "test:profile": "node test/run-profile.test.mjs && node test/no-restart.test.mjs",
     "test:package": "node test/package-mode.test.mjs && node test/husky.test.mjs",
     "test:eslint": "node rules/eslint/test.mjs && node rules/eslint/test-forms.mjs",
     "test:stylelint": "node rules/stylelint/test.mjs",

@@ -316,18 +316,19 @@ function registerTabs(lists, extra) {
             return C;
           }), () => TAB_GUARD.allowed(TABS));
           // then what acts on the page, one route at a time, in front
-          const bad = [];
+          const crashes = [];
+          let findings = 0;
           for (const C of res) {
             if (!C || C.error) { if (C?.error) throw C.error; continue; }
             await C.S.slot?.page?.bringToFront?.().catch(() => { });
             C.front = true;
             await runPhase(C, (r) => r.phase >= 1.5);
-            bad.push(...(await closeContainer(C)).map((r) => ({ ...r, where: C.group.title })));
+            const got = await closeContainer(C);
+            findings += got.findings.length;
+            crashes.push(...got.crashes.map((r) => ({ ...r, where: C.group.title })));
           }
-          if (bad.length) {
-            const lines = bad.map((r) => `  ✗ ${r.where}: ${r.title}\n${String(r.errors[0]?.message || "").replace(/\u001b\[[0-9;]*m/g, "").split("\n").filter(Boolean).slice(0, 4).map((l) => `      ${l}`).join("\n")}`);
-            throw new Error(`express: ${bad.length} check(s) failed on ${res.length} page(s) of this batch (each is reported as its own result in the run summary and findings.json)\n${lines.join("\n")}`);
-          }
+          // 6.3.0: findings do not fail the batch's test; a crash does
+          if (crashes.length) throw new Error(`express: ${crashes.length} check(s) crashed or ran out of time on ${res.length} page(s) of this batch${findings ? ` (and ${findings} failed as findings)` : ""} — each is reported as its own result in the run summary and findings.json\n${crashLines(crashes)}`);
         } finally {
           for (const C of opened) if (!C.closed) await C.S.closeSlot().catch(() => { });
           shimsOff();
@@ -871,6 +872,8 @@ export const containerState = () => cur()?.shared || null;
 /* ───────── the page container ───────── */
 // the message Playwright reports for an error thrown in a test (filterStackTrace: name + message; inspect otherwise)
 const msgOf = (e) => (e instanceof Error ? `${e.name ? `${e.name}: ` : ""}${e.message}` : inspect(e));
+/** 6.3.0: an error a check reports as its finding (a failed expect / expect.soft), not a crash. */
+export const isFinding = (e) => !!e && typeof e === "object" && "matcherResult" in e;
 const loadJson = (f, d) => { try { return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : d; } catch { return d; } };
 
 function selectRules(group, info, containerId) {
@@ -954,6 +957,7 @@ async function runRule(S, group, rule, real, base0, shared, own) {
   rec.ms = Date.now() - rec.start;
   if (outcome.timedOut) {
     rec.status = "timedOut";
+    rec.crash = "timeout";
     rec.errors = [{ message: `Test timeout of ${rec.timeout}ms exceeded.` }];
     for (const ctx of c.contexts) ctx.close().catch(() => { });
     await S.closeSlot();
@@ -964,7 +968,13 @@ async function runRule(S, group, rule, real, base0, shared, own) {
     await S.fresh(null, null);
   } else {
     if (outcome.e instanceof SkipSignal) { rec.status = "skipped"; rec.annotations.push({ type: "skip", description: outcome.e.description }); }
-    else if (outcome.e && !(outcome.e instanceof CachedSignal)) { rec.status = "failed"; rec.errors.push({ message: msgOf(outcome.e) }); }
+    else if (outcome.e && !(outcome.e instanceof CachedSignal)) {
+      rec.status = "failed";
+      rec.errors.push({ message: msgOf(outcome.e) });
+      // 6.3.0: a finding is an assertion that failed (expect / expect.soft: an ExpectError with its matcherResult);
+      // anything else thrown — a page that would not open, a TypeError, an API call that gave up — is a crash
+      if (!isFinding(outcome.e)) rec.crash = "error";
+    }
     if (rec.softErrors.length) { rec.status = "failed"; rec.errors = [...rec.softErrors.map((e) => ({ message: msgOf(e) })), ...rec.errors]; }
     if (outcome.e instanceof CachedSignal) {
       rec.status = outcome.e.entry.status;
@@ -1030,16 +1040,21 @@ async function closeContainer(C) {
   await info.attach("express-results.json", { body: Buffer.from(JSON.stringify(payload)), contentType: "application/json" });
   if (CACHE) { try { X.writeEntry(STATE_DIR, containerId, out); } catch { } }
   info.annotations.push({ type: "express", description: `${TABS > 1 ? `${group.title}: ` : ""}${out.length} checks, ${S.loads} page load(s), ${stats.cached} cached, ${stats.own} on their own page` });
-  return out.filter((r) => r.status === "failed" || r.status === "timedOut");
+  const bad = out.filter((r) => r.status === "failed" || r.status === "timedOut");
+  const findings = bad.filter((r) => !r.crash), crashes = bad.filter((r) => r.crash);
+  // 6.3.0: checks that failed as findings do not fail the page test (Playwright would restart the worker for each one);
+  // each is its own result in the summary, findings.json, fix-plan and --last-failed, and the run still exits 1
+  // (playwright/findings-reporter.js). The page test says how many there were.
+  if (findings.length) info.annotations.push({ type: "findings", description: `${TABS > 1 ? `${group.title}: ` : ""}${findings.length} of ${out.length} check(s) failed (findings, each reported as its own result): ${findings.map((r) => r.title.split(" [")[0].slice(0, 60)).join(" · ")}` });
+  return { findings, crashes };
 }
+const crashLines = (list) => list.map((r) => `  ✗ ${r.where ? `${r.where}: ` : ""}${r.title}${r.crash === "timeout" ? " (ran out of time)" : " (crashed)"}\n${String(r.errors[0]?.message || "").replace(/\u001b\[[0-9;]*m/g, "").split("\n").filter(Boolean).slice(0, 4).map((l) => `      ${l}`).join("\n")}`).join("\n");
 async function runContainer(group, fx, info) {
   const C = await openContainer(group, fx, info);
   if (!C.rules.length) { await C.S.closeSlot(); base.skip(true, "scope: *: express: no check of this page matches the filter (-g / --last-failed)"); }
   try { await runPhase(C); }
   finally { if (!C.closed) { C.closed = true; await C.S.closeSlot(); } }
-  const bad = await closeContainer(C);
-  if (bad.length) {
-    const lines = bad.map((r) => `  ✗ ${r.title}\n${String(r.errors[0]?.message || "").replace(/\u001b\[[0-9;]*m/g, "").split("\n").filter(Boolean).slice(0, 4).map((l) => `      ${l}`).join("\n")}`);
-    throw new Error(`express: ${bad.length} of ${C.out.length} check(s) failed on this page (each is reported as its own result in the run summary and findings.json)\n${lines.join("\n")}`);
-  }
+  const { findings, crashes } = await closeContainer(C);
+  // 6.3.0: only a crash (a check that threw something other than its finding, or ran out of time) fails the page test
+  if (crashes.length) throw new Error(`express: ${crashes.length} of ${C.out.length} check(s) crashed or ran out of time on this page${findings.length ? ` (and ${findings.length} failed as findings)` : ""} — each is reported as its own result in the run summary and findings.json\n${crashLines(crashes)}`);
 }
