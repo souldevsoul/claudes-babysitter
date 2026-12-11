@@ -113,6 +113,68 @@ await t("registry: a temp repo never writes the user's theme registry; the test 
   for (const n of ["quotefield", "koma", "proxy", "parallel", "lanternwake-site", "studio"]) assert.ok(!LEFTOVER.test(n), n);
 });
 
+/* ───────── 6.4.1 pure ───────── */
+await t("doctor (6.4.1): \"$comment\" keys in sampleParams, roles, facts, terms, company and at the top are notes, not params / roles / facts", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { configProblems } = await import("../lib/doctor.js");
+  const { placeholderCompanyConfig } = await import("../lib/placeholders.js");
+  const repo = mkdtempSync(join(tmpdir(), "bs-doctor-"));
+  try {
+    mkdirSync(join(repo, "src/app/jobs/[jobId]"), { recursive: true });
+    writeFileSync(join(repo, "src/app/page.tsx"), "export default function P(){return <main><h1>x</h1></main>}");
+    writeFileSync(join(repo, "src/app/jobs/[jobId]/page.tsx"), "export default function P(){return <main><h1>x</h1></main>}");
+    writeFileSync(join(repo, ".gitignore"), ".babysitter/\n");
+    (await import("node:child_process")).execSync("git init -q", { cwd: repo });
+    const note = "TBD: fill in when the product has data";
+    const cfg = { $comment: note, $note: "x", sampleParams: { $comment: note, jobId: "j1" }, roles: { $comment: note }, facts: { $comment: note }, terms: { $comment: note }, acceptance: { company: { $comment: "New Company 1 until the entity exists", name: "Quotefield Ltd" } } };
+    const ps = configProblems(repo, cfg).map((p) => `${p.level} ${p.key}: ${p.what}`).join("\n");
+    assert.doesNotMatch(ps, /\$comment|\$note/, ps);
+    assert.deepEqual(placeholderCompanyConfig(cfg), []);
+    // a real unknown param still warns
+    assert.match(configProblems(repo, { sampleParams: { job: "x" } }).map((p) => p.key).join(" "), /sampleParams\.job/);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+await t("theme look-alikes (6.4.1): empty fingerprints resemble nothing and are not registered; a real twin still is ≥ 80 %", async () => {
+  const { similarity, emptyFingerprint } = await import("../lib/theme.js");
+  const { register, lookalikes, load, cleanRegistry } = await import("../lib/registry.js");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const empty = { hue: null, chroma: null, lightness: null, radius: null, fonts: [], mode: null, darkScheme: false, hash: "116389f1" };
+  const real = { hue: 30, chroma: 0.15, lightness: 0.6, radius: 12, fonts: ["inter"], mode: "light", darkScheme: false };
+  assert.ok(emptyFingerprint(empty) && !emptyFingerprint(real));
+  assert.equal(similarity(empty, empty), 0);
+  assert.equal(similarity(real, empty), 0);
+  assert.equal(similarity({ ...empty, radius: 14 }, { ...empty, radius: 14 }), 0, "one radius alone is not a look");
+  assert.ok(similarity(real, { ...real, hue: 34 }) >= 0.8);
+  const dir = mkdtempSync(join(tmpdir(), "bs-reg-"));
+  try {
+    const where = join(dir, "registry.json");
+    writeFileSync(where, JSON.stringify([{ project: "guildhall", fingerprint: empty }, { project: "lantern", fingerprint: empty }, { project: "rivals", fingerprint: real }]));
+    assert.deepEqual((await lookalikes("me", empty, { where })).map((x) => x.project), []);
+    assert.deepEqual((await lookalikes("me", { ...real, hue: 32 }, { where })).map((x) => x.project), ["rivals"]);
+    assert.equal(await register("parley", empty, where), false);
+    assert.ok(!(await load(where)).some((e) => e.project === "parley"));
+    const c = await cleanRegistry(where);
+    assert.deepEqual(c.removed.sort(), ["guildhall", "lantern"]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+await t("site-wide findings (6.4.1): a site-wide test that passed with a site-findings.json record is reported as the failed check it is; a crash stays as it is", async () => {
+  const { expand } = await import("../lib/express-results.js");
+  const { siteFindings } = await import("../playwright/findings-reporter.js");
+  const body = Buffer.from(JSON.stringify({ version: 1, errors: [{ message: "Error: placeholders\n  • placeholder company name \"New Company 1\" — / footer" }] })).toString("base64");
+  const ok = { title: "CO1 company details are real", path: ["acceptance.spec.js", "acceptance site-wide", "CO1 company details are real"], status: "passed", outcome: "expected", error: "", errors: [], attachments: [{ name: "site-findings.json", body }] };
+  const crash = { title: "A10 x", path: ["acceptance.spec.js", "A10 x"], status: "failed", outcome: "unexpected", error: "TypeError: x", errors: ["TypeError: x"], attachments: [] };
+  const clean = { title: "C1 y", path: ["acceptance.spec.js", "C1 y"], status: "passed", outcome: "expected", error: "", errors: [], attachments: [] };
+  const { list } = expand([ok, crash, clean]);
+  assert.equal(list[0].status, "failed"); assert.equal(list[0].outcome, "unexpected"); assert.match(list[0].error, /New Company 1/);
+  assert.equal(list[1].status, "failed"); assert.equal(list[2].status, "passed");
+  const r = siteFindings({ title: "CO1" }, { status: "passed", attachments: [{ name: "site-findings.json", body: Buffer.from(Buffer.from(body, "base64").toString()) }] });
+  assert.equal(r.length, 1);
+});
+
 /* ───────── rendered ───────── */
 if (process.env.NO_BROWSER || process.env.BABYSITTER_TEST_NO_BROWSER) { console.log("seeded-qf: rendered half skipped (NO_BROWSER)"); }
 else {
@@ -329,6 +391,17 @@ else {
       assert.ok(got.some((w) => /text 14px drawn at 8\.4px \(scaled 0\.60/.test(w)), got.join("\n"));
       await go(desk.page, "/qf-dial-wide");
       assert.ok(!whats((await C.illegibleText(desk.page)).hard).some((w) => /SVG/.test(w)));
+    });
+    await t("states (6.4.1): Previous / Next of a carousel are walked before the page's other controls, so the next slide's 11 px labels are seen within a tight page budget; 13 px slides pass", async () => {
+      const R = await import("../playwright/checks/run.js");
+      const walk = async (path) => { await go(phone.page, path); return R.stateChecks(phone.page, { reload: () => go(phone.page, path), maxOpeners: 25, maxForms: 0, deadline: Date.now() + 20_000, selections: false, deadButtons: false }); };
+      const bad = await walk("/qf-carousel");
+      const all = whats(bad.findings).join("\n");
+      assert.match(all, /after clicking "(Next|Previous) pack[^"]*": text 11px, under the 12px minimum/, all + "\n" + bad.states.join("\n") + "\n" + bad.notTested.join("\n"));
+      assert.ok(bad.states[0] && /clicked "(Next|Previous) pack[^"]*"/.test(bad.states[0]), bad.states.join("\n"));
+      const ok = await walk("/qf-carousel-ok");
+      assert.ok(!whats(ok.findings).some((w) => /text 11px/.test(w)), whats(ok.findings).join("\n"));
+      assert.ok(ok.states.some((x) => /clicked "Next pack[^"]*"/.test(x)), ok.states.join("\n"));
     });
     await t("cookie card: closed with Reject all (never Accept all); a notice's OK; a card that offers only Accept is left open", async () => {
       const p = desk.page;

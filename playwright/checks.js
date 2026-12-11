@@ -3519,13 +3519,34 @@ const ixProbe = () => {
         const picks = [];
         let lookalikes = 0;
         const opens = (el) => el.matches("[aria-haspopup]:not([aria-haspopup=false]), [aria-expanded], [aria-controls], [role=combobox], summary") || /add (credits|funds)|top ?-?up|buy credits|deposit|change|edit|open|details|filter|sort|share|invite|new\b|create|пополн|изменить|редакт/i.test(label(el));
+        // 6.4.1: a control that changes what a carousel, a slider, a tab set or a pager shows (Previous / Next, a dot,
+        // a tab) — the states walk takes these first, so the per-page time is not spent before the slides it hides are
+        // seen (QUOTEFIELD /pricing: the pack carousel's 11 px labels after "Next pack"). The slide itself (a card that
+        // turns over) is not one.
+        const PAGER_RE = /^(‹|›|<|>|«|»|←|→|prev|previous|next)$|\b(prev|previous|next)\s+(slide|pack|item|card|page|image|photo|picture|plan|tab|testimonial|review|quote|story|one|set)\b|\bgo to (slide|item|page|card)\b|^(slide|page) \d+\b|^show (slide|item) \d+/i;
+        const CAROUSEL = '[aria-roledescription*=carousel i], [class*=carousel i], [class*=swiper i], [class*=slider i], [class*=embla i], [class*=splide i], [class*=glide i], [data-carousel]';
+        const pagerOf = (el) => {
+            if (el.matches("input, label[for], summary, [aria-haspopup]:not([aria-haspopup=false]), [aria-roledescription*=slide i]"))
+                return false;
+            if (el.matches("[role=tab]") || el.closest("[role=tablist]"))
+                return true;
+            const t = label(el);
+            if (PAGER_RE.test(t))
+                return true;
+            // a dot or an arrow inside a carousel: small, few words
+            const box = el.closest(CAROUSEL);
+            if (!box || box === el)
+                return false;
+            const r = el.getBoundingClientRect();
+            return r.width <= 64 && r.height <= 64 && t.split(/\s+/).filter(Boolean).length <= 4;
+        };
         for (const [sig, els] of groups) {
             const el = els.find((e) => !active(e)) || els[0];
             const all = Array.from(document.body.querySelectorAll("*")).filter((e) => P.sig(e) === sig);
             const take = openers ? [el, ...els.filter((e) => e !== el && opens(e))] : [el];
             lookalikes += els.length - take.length;
             for (const x of take)
-                picks.push({ sig, text: label(x), ord: all.indexOf(x), selector: W.__uiSelector(x), where: W.__uiDescribe(x), human: W.__uiHuman(x), toggle: x.matches("[aria-expanded], [aria-pressed], [role=switch], [role=checkbox], summary, input, label[for]"), shell: !!x.closest('header, [role=banner], footer, [role=contentinfo], body > nav, [role=navigation]:not(main [role=navigation]), [class*="cookie" i], [id*="cookie" i], [class*="consent" i]') && !x.closest("main") });
+                picks.push({ sig, text: label(x), ord: all.indexOf(x), selector: W.__uiSelector(x), where: W.__uiDescribe(x), human: W.__uiHuman(x), toggle: x.matches("[aria-expanded], [aria-pressed], [role=switch], [role=checkbox], summary, input, label[for]"), shell: !!x.closest('header, [role=banner], footer, [role=contentinfo], body > nav, [role=navigation]:not(main [role=navigation]), [class*="cookie" i], [id*="cookie" i], [class*="consent" i]') && !x.closest("main"), pager: pagerOf(x) });
         }
         return { picks, skipped, lookalikes };
     };

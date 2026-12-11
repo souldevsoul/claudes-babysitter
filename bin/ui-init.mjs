@@ -409,8 +409,8 @@ const fp = fingerprint(repo);
 const projName = projectName(repo, cfg);
 const twins = await lookalikes(projName, fp, { where: REG });
 for (const t of twins.slice(0, 3)) console.log(`  • LOOK-ALIKE: theme is ${Math.round(t.score * 100)}% similar to "${t.project}". Change the accent hue, type pairing or radius.`);
-await register(projName, fp, REG);
-console.log(`  • Registered theme fingerprint #${fp.hash} for "${projName}" in ${REG}.`);
+if (await register(projName, fp, REG)) console.log(`  • Registered theme fingerprint #${fp.hash} for "${projName}" in ${REG}.`);
+else console.log(`  • Theme fingerprint not registered: no primary colour, radius, fonts or background were read from the theme (run \`babysitter fingerprint --register\` once the theme exists).`);
 console.log(problems.length
   ? `  • Existing code: ${problems.length} problem(s) — ${Object.entries(byRule).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([r, n]) => `${r} ${n}`).join(", ")}.\n    The hooks only block NEW problems on changed lines; this debt is listed for information.`
   : "  • Existing code: clean.");

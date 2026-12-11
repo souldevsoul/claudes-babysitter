@@ -24,3 +24,27 @@ for (const route of [{ path: "/a" }, { path: "/b" }, { path: "/c" }, { path: "/d
     });
   });
 }
+
+// 6.4.1: site-wide tests (SITE=1), after the page tests: S1 fails an expect (a finding), S2 an expect.soft (a finding),
+// S3 crashes (a TypeError) unless NO_CRASH, S4 is clean. A finding passes the test (no worker restart); a crash fails it.
+if (process.env.SITE) {
+  test.describe("site-wide", () => {
+    test("S1 one footer everywhere", async ({ page }, info) => {
+      pid(info);
+      await page.goto("/a");
+      const red = await page.locator(".red").allTextContents();
+      expect(red, `site red:\n${red.map((x) => `  • red text "${x}" — /a .red`).join("\n")}`).toEqual([]);
+    });
+    test("S2 no grey anywhere", async ({ page }, info) => {
+      pid(info);
+      await page.goto("/b");
+      expect.soft(await page.locator(".grey").count(), "  • a grey note — /b .grey").toBe(0);
+    });
+    test("S3 reads every footer", async ({ page }, info) => {
+      pid(info);
+      await page.goto("/c");
+      if (!process.env.NO_CRASH) { const f = null; f.textContent; }
+    });
+    test("S4 clean", async ({ page }, info) => { pid(info); await page.goto("/d"); expect(await page.locator("h1").count()).toBe(1); });
+  });
+}

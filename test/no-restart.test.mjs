@@ -105,6 +105,51 @@ try {
     assert.match(s3.text, /Playwright itself ran 4 page test\(s\): 4 passed, 0 failed/, s3.text);
     assert.match(s3.text, /\/b\n {4}✗ one h1 @ desktop-1440\n {4}✗ no grey notes @ desktop-1440 — 1 item\(s\): a grey note/, s3.text);
   });
+  // 6.4.1: site-wide tests get the same treatment
+  const siteTests = (report) => {
+    const out = [];
+    const walk = (s) => { for (const sp of s.specs || []) for (const t of sp.tests) if (/^S\d /.test(sp.title)) { const r = t.results.at(-1); out.push({ title: sp.title.slice(0, 2), status: r.status, workerIndex: r.workerIndex, start: r.startTime, id: sp.id, file: sp.file }); } for (const c of s.suites || []) walk(c); };
+    for (const s of report.suites) walk(s);
+    return out.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  };
+  const site = await run([], { SITE: "1", NO_CRASH: "1" });
+  await t("site-wide (6.4.1): a site-wide test whose assertion failed passes at the Playwright level (no worker restart); the run exits 1", () => {
+    assert.equal(site.code, 1, site.out);
+    const S = siteTests(site.report);
+    assert.deepEqual(S.map((x) => `${x.title} ${x.status}`), ["S1 passed", "S2 passed", "S3 passed", "S4 passed"], site.out);
+    const P4 = pageTests(site.report);
+    assert.equal(new Set([...P4, ...S].map((x) => x.workerIndex)).size, 1, "one worker for the page tests and the site-wide tests");
+    assert.match(site.out, /site-wide "S1 one footer everywhere" .* findings \(the test passed; no worker restart\)/, site.out);
+  });
+  await t("site-wide (6.4.1): each finding is its own failed check in the summary and findings.json, under its spec file", () => {
+    const s4 = summarize({ root, cfg: {}, configured: { viewports: ["desktop-1440"] }, rerun: "x" });
+    const fj = JSON.parse(readFileSync(join(B, "findings.json"), "utf8"));
+    const s1 = fj.findings.find((x) => /^S1 /.test(x.test || ""));
+    const s2 = fj.findings.find((x) => /^S2 /.test(x.test || ""));
+    assert.ok(s1 && s2, JSON.stringify(fj.findings.map((x) => x.test)));
+    assert.match(s1.error, /red text "Overdue"/);
+    assert.match(s2.error, /a grey note/);
+    assert.ok(!fj.findings.some((x) => /^S[34] /.test(x.test || "")), "clean site-wide tests are not findings");
+    assert.match(s4.text, /✗ 5 failed/, s4.text);
+    assert.ok(!JSON.stringify(fj.findings.filter((x) => /^S\d /.test(x.test || ""))).includes("express.js"), "the spec file, not express.js");
+  });
+  await t("site-wide (6.4.1): --last-failed reruns the site-wide tests with findings (in .last-run.json)", async () => {
+    const last = JSON.parse(readFileSync(join(B, "test-results/.last-run.json"), "utf8"));
+    const S = Object.fromEntries(siteTests(site.report).map((x) => [x.title, x]));
+    assert.ok(last.failedTests.includes(S.S1.id) && last.failedTests.includes(S.S2.id), JSON.stringify(last));
+    assert.ok(!last.failedTests.includes(S.S4.id));
+    const again = await run(["--last-failed"], { SITE: "1", NO_CRASH: "1", BABYSITTER_EXPRESS_ONLY: join(B, "express-failed.json") });
+    assert.equal(again.code, 1, again.out);
+    assert.deepEqual(siteTests(again.report).map((x) => `${x.title} ${x.status}`), ["S1 passed", "S2 passed"], again.out);
+  });
+  await t("site-wide (6.4.1): a crash in a site-wide test still fails it (and restarts the worker)", async () => {
+    const crash = await run([], { SITE: "1" });
+    assert.equal(crash.code, 1, crash.out);
+    const S = Object.fromEntries(siteTests(crash.report).map((x) => [x.title, x]));
+    assert.equal(S.S3.status, "failed", crash.out);
+    assert.notEqual(S.S4.workerIndex, S.S3.workerIndex, "the crash restarted the worker");
+    assert.equal(S.S1.workerIndex, S.S2.workerIndex);
+  });
 } finally { srv.close(); rmSync(root, { recursive: true, force: true }); }
 console.log(failed ? `\n${failed} failed, ${n} passed` : `\nno-restart: ${n} cases passed`);
 process.exit(failed ? 1 : 0);
