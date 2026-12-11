@@ -23,14 +23,18 @@
 //                    → the text pass: every route read once per locale × role at desktop width; the copy rules on that
 //                      one read, plus Jev (copy rules as questions, the text rule catalog, contradictions between and
 //                      inside pages, one term per concept → .babysitter/terms.json); merged into findings.json
-//   e2e [--skip-prepare] [--quick] [--only ui|acceptance|content|product] [--last-failed] [--express [--no-cache]]
-//       [--changed | --since <ref>] [...playwright args]
+//   e2e [--skip-prepare] [--quick] [--only ui|acceptance|content|product] [--last-failed] [--full | --changed | --since <ref>]
+//       [--full-matrix] [--server build|dev|url] [--classic | --express] [--no-cache] [...playwright args]
 //                    → prepare (login per role + crawl + languages) + the UI checks + states / languages / scroll
 //                      (run.spec.js) + business acceptance (acceptance.spec.js) + the product's own e2e/*.spec.ts, in one
-//                      Playwright run at 360/390/768/1280/1440 (--quick: 390 + 1440). --only is a partial run and says so.
-//                      Ends with a summary of what did not run and the command that re-checks only the failures.
-//                    --express: one page load per route × viewport × locale × role runs every check of it (same
-//                      findings, see docs/express.md); a result cache reuses passes on an unchanged render (--no-cache).
+//                      Playwright run. --only is a partial run and says so. Ends with a summary of what did not run, the
+//                      time block (.babysitter/timing.json) and the command that re-checks only the failures.
+//                    6.0.0 page engine (default): one load per route × viewport × role runs every suite's checks of it;
+//                      the site-wide tests read what the page tests collected (docs/speed.md). Viewports 390 + 1440,
+//                      768 per page template (--full-matrix: 360/390/768/1280/1440; --quick: 390 + 1440).
+//                    --server: build (next build + start; the default of a full run without baseURL), dev, url (baseURL).
+//                    locally the routes a change reaches (--changed) unless --full; CI runs every route.
+//                    --classic: the 5.x engine (a fresh page per check); --express: the 5.x express engine.
 //                    --changed / --since <ref>: only the routes the git change reaches through the import graph
 //                      (global inputs → every route); the run prints which and why.
 //   fix-plan [--format md|agent|json]  → the last run's findings grouped into a fix list with the files to change
@@ -41,7 +45,11 @@
 //                    → re-vendor the latest release into the product (keeps babysitter.config.json and .babysitter/),
 //                      print what changed since the old version, add the version check to the CI workflows
 //   version-check    → the product's copy against the latest release: a minor behind warns, a major behind fails
-//   doctor           → how the product is wired (hooks, CI, config) + the version check
+//   doctor           → how the product is wired (hooks, CI, config) + the version check; 6.1.0: the config against
+//                      the app (routes, roles, currencies, facts, terms, menus) and the freshness of the runtime results
+//   structure [--json] → the site's structure from the source (menus, signed-in pages, plans) + R2 R3 R4 R5 R9 R10 R12 R13 R17 R18
+//   gate [--ci]      → the push gate: gate.checks (M1 A5 2.25 CT10 B4) in a browser on the changed routes (every route
+//                      with --ci), then the freshness gate — runtime results must be about the code being pushed
 //   after-merge      → the git post-merge / post-rewrite re-check: static check of what the merge changed, then the
 //                      runtime checks on the routes it reached (when a dev server / preview answers)
 import { spawnSync, spawn } from "node:child_process";
@@ -94,9 +102,66 @@ switch (cmd) {
     console.log(`Claude's Babysitter — ${repo}`);
     for (const p of w.present) console.log(`  ✓ ${p}`);
     for (const m of w.missing) console.log(`  ✗ ${m.piece} — ${m.fix}`);
+    // 6.1.0: the config against the app (routes, roles, currencies, facts, terms, menus) and the runtime run's freshness
+    let configErrors = 0;
+    try {
+      const cfgFile = join(repo, "babysitter.config.json");
+      const cfg = existsSync(cfgFile) ? JSON.parse((await import("node:fs")).readFileSync(cfgFile, "utf8")) : {};
+      const { configProblems } = await import("../lib/doctor.js");
+      const ps = configProblems(repo, cfg);
+      console.log(ps.length ? `babysitter.config.json against the app: ${ps.length} problem(s)` : "  ✓ babysitter.config.json matches the app (routes, roles, currencies, facts, terms, menus)");
+      for (const p of ps) console.log(`  ${p.level === "error" ? "✗" : "!"} ${p.key}: ${p.what}`);
+      configErrors = ps.filter((p) => p.level === "error").length;
+      const { freshness } = await import("../lib/freshness.js");
+      const f = freshness(repo, cfg);
+      console.log(f.fresh ? `  ✓ runtime results are fresh (${f.why})` : `  ! runtime results are stale: ${f.why} — ${f.command}`);
+    } catch (e) { console.log(`  ! config check failed: ${e.message}`); }
     const v = spawnSync(process.execPath, [join(root, "bin/version-check.mjs"), "--repo", repo], { stdio: "inherit" }).status ?? 0;
-    process.exit(v);
+    process.exit(v || (configErrors ? 1 : 0));
     break;
+  }
+  case "gate": {
+    // 6.1.0: the push gate — the browser checks of gate.checks on the routes the change reaches (every route in CI),
+    // then the freshness gate (lib/freshness.js): the runtime results must be about the code being pushed
+    const repo = process.env.BABYSITTER_ROOT || process.cwd();
+    const { readFileSync: rf0 } = await import("node:fs");
+    let cfg = {};
+    try { cfg = JSON.parse(rf0(join(repo, "babysitter.config.json"), "utf8")); } catch { }
+    if (cfg.gate === false) { console.error("babysitter gate: off (gate: false)"); process.exit(0); }
+    const { freshness, GATE_CHECKS, gateGrep } = await import("../lib/freshness.js");
+    const ci = !!process.env.CI || rest.includes("--ci");
+    const ids = cfg.gate?.checks || GATE_CHECKS;
+    if (cfg.gate?.browser !== false && ids.length) {
+      console.error(`babysitter gate: ${ids.join(", ")} in a browser on ${ci ? "every route" : "the routes this push changes"}`);
+      const r = spawnSync(process.execPath, [join(root, "bin/babysitter.mjs"), "e2e", ci ? "--full" : "--changed", "--grep", gateGrep(ids), ...rest.filter((a) => a !== "--ci")], { cwd: repo, stdio: "inherit", env: { ...process.env, BABYSITTER_ROOT: repo, BABYSITTER_GATE: "1" } });
+      if (r.status) { console.error("babysitter gate: the gate's browser checks failed — fix them, or push with --no-verify deliberately"); process.exit(r.status); }
+    }
+    const f = freshness(repo, cfg);
+    if (f.fresh) { console.error(`babysitter gate: runtime results are fresh (${f.why})`); process.exit(0); }
+    const mode = cfg.gate?.freshness ?? "warn"; // 6.1.0: warns until the owner switches it to "block"
+    console.error(`babysitter gate: runtime results are STALE — ${f.why}.\n  Run: ${f.command}${mode === "block" ? "\n  (gate.freshness: \"warn\" lets the push through with this message)" : "\n  (the push goes through: gate.freshness is \"warn\" — \"block\" makes stale results stop the push)"}`);
+    process.exit(mode === "block" ? 1 : 0);
+  }
+  case "structure": {
+    // 6.1.0: the site's structure read from the source (lib/structure.js) — menus, signed-in pages, plans — and the
+    // structure rules over it (R2 R3 R4 R5 R9 R10 R12 R13 R17 R18). --json for the model as JSON.
+    const repo = process.env.BABYSITTER_ROOT || rest.find((x) => !x.startsWith("-")) || process.cwd();
+    const { readFileSync: rf0 } = await import("node:fs");
+    let cfg = {};
+    try { cfg = JSON.parse(rf0(join(repo, "babysitter.config.json"), "utf8")); } catch { }
+    const { buildSite } = await import("../lib/content-site.js");
+    const { repoFileList } = await import("../lib/content-lint.js");
+    const S = await import("../lib/structure.js");
+    const all = repoFileList(repo);
+    const site = buildSite(repo, { cfg, files: all });
+    const model = S.structureModel(site, { repo, all });
+    const found = S.structureFindings(site, { repo, cfg, all });
+    if (rest.includes("--json")) { console.log(JSON.stringify({ model, findings: found }, null, 2)); process.exit(found.length ? 1 : 0); }
+    console.log(`Pages: ${model.pages.length} (signed in: ${model.signedIn.length}); sells: ${model.sells ? "yes" : "no"}; plans in pricing sources: ${model.plans.length}`);
+    for (const [m, items] of Object.entries(model.menus)) if (items.length) console.log(`  ${m}: ${items.slice(0, 12).join(" · ")}${items.length > 12 ? ` (+${items.length - 12})` : ""}`);
+    for (const f of found) console.log(`[${f.id}] ${f.what}\n   fix: ${f.fix}\n   at: ${[...new Set(f.report.map((r) => r.where))].slice(0, 6).join("; ")}`);
+    console.log(`babysitter structure: ${found.length} problem(s)`);
+    process.exit(found.length ? 1 : 0);
   }
   case "content": node("bin/content-lint.mjs", rest); break;
   case "text": node("bin/text-pass.mjs", rest); break;
@@ -190,24 +255,57 @@ switch (cmd) {
     const flag = (f) => { const i = args.indexOf(f); if (i < 0) return false; args.splice(i, 1); return true; };
     const skipPrepare = flag("--skip-prepare");
     const only = take("--only");
-    let express = flag("--express");
+    const expressFlag = flag("--express");
+    const classicFlag = flag("--classic");
+    const fullMatrix = flag("--full-matrix");
+    const fullFlag = flag("--full");
+    const serverFlag = take("--server");
     const noCache = flag("--no-cache");
-    const changedFlag = flag("--changed");
+    let changedFlag = flag("--changed");
     const since = take("--since");
+    // 6.0.0 timing: every phase of the run, written to .babysitter/timing.json and shown in the summary
+    const phases = [];
+    const phase = async (name, fn) => { const t = Date.now(); try { return await fn(); } finally { phases.push({ name, ms: Date.now() - t }); } };
     if (flag("--quick")) env.BABYSITTER_PROFILE = "quick";
     const noJev = flag("--no-jev");
     const noText = flag("--no-text");
     const fast = flag("--fast");
-    if (fast) { env.BABYSITTER_FAST = "1"; if (!args.includes("--no-express")) express = true; }
-    flag("--no-express");
+    if (fast) env.BABYSITTER_FAST = "1";
+    const noExpress = flag("--no-express");
     const lastFailed = args.includes("--last-failed");
     const { readFileSync: rf, writeFileSync: wf, mkdirSync: md } = await import("node:fs");
     const modeFile = join(ROOT, ".babysitter/run-mode.json");
     let lastMode = {};
     try { lastMode = JSON.parse(rf(modeFile, "utf8")); } catch { }
-    // --last-failed re-runs the failures of the last run in the mode that found them: an express run's failed tests are
-    // its page tests (they do not exist in a normal run)
-    if (lastFailed && !express && lastMode.express) { express = true; console.error("babysitter e2e: the last run was --express — --last-failed re-runs its failed checks in express mode."); }
+    // 6.0.0 engines (lib/engine.js): page (default — one load per route × viewport × role for every suite), express
+    // (5.x --express: one load per route per suite file), classic (--classic / --no-express: a fresh page per check)
+    let eng = classicFlag || noExpress ? "classic" : expressFlag ? "express" : "page";
+    // --last-failed re-runs the failures of the last run in the engine that found them (a page test's checks do not
+    // exist as tests of their own in another engine)
+    const lastEng = lastMode.engine || (lastMode.express ? "express" : lastMode.at ? "classic" : null);
+    if (lastFailed && lastEng && lastEng !== eng && !classicFlag && !expressFlag) { eng = lastEng; console.error(`babysitter e2e: the last run used the ${eng} engine — --last-failed re-runs its failed checks there.`); }
+    env.BABYSITTER_ENGINE = eng;
+    let express = eng !== "classic";
+    if (eng === "classic") delete env.BABYSITTER_EXPRESS;
+    if (fullMatrix) env.BABYSITTER_FULL_MATRIX = "1";
+    // 6.0.0: a local run checks what the change reaches (--changed); a full run is explicit (--full), and the default
+    // in CI. ROUTES=… / --last-failed / --since pick their own routes.
+    const { loadConfig: lcE } = await import("../playwright/project.js");
+    process.env.BABYSITTER_ROOT = ROOT;
+    const cfgE = lcE();
+    const changedDefault = !changedFlag && !since && !fullFlag && !lastFailed && !process.env.CI && !process.env.ROUTES && cfgE.changedByDefault !== false;
+    if (changedDefault) { changedFlag = true; console.error("babysitter e2e: local run — only the routes your change reaches (--changed). `e2e --full` checks every route (the default in CI)."); }
+    // the app: a production build by default (lib/server.js); BASE_URL / baseURL as given when set
+    const { serverMode, startServer } = await import("../lib/server.js");
+    const smode = serverMode({ flag: serverFlag === true ? null : serverFlag, cfg: cfgE, env, changed: changedFlag || !!since });
+    let server = null;
+    if (smode !== "url") {
+      try { server = await phase(`server (${smode})`, () => startServer(ROOT, { mode: smode, cfg: cfgE, env })); }
+      catch (e) { console.error(`babysitter e2e: ${e.message}`); process.exit(2); }
+      env.BASE_URL = server.url;
+      console.error(`babysitter e2e: checking ${server.note}`);
+    }
+    const quit = async (code) => { if (server) await server.stop(); process.exit(code); };
     if (express) {
       env.BABYSITTER_EXPRESS = "1";
       if (noCache) env.BABYSITTER_EXPRESS_CACHE = "0";
@@ -231,7 +329,9 @@ switch (cmd) {
         }
         if (!inline) i++;
       }
-      console.error(`babysitter e2e --express: one page load serves every check of a route${noCache ? " (result cache off)" : " (result cache on: --no-cache to measure everything again)"}.`);
+      console.error(eng === "page"
+        ? `babysitter e2e: one page load serves every check of a route × viewport × role, every suite${noCache ? " (result cache off)" : " (result cache on: --no-cache to measure everything again)"}; --classic opens a fresh page per check.`
+        : `babysitter e2e --express: one page load serves every check of a route per suite${noCache ? " (result cache off)" : " (result cache on: --no-cache to measure everything again)"}.`);
     }
     const { wiringBanner } = await import("../lib/wiring.js");
     const banner = wiringBanner(ROOT, { context: "e2e" });
@@ -252,8 +352,8 @@ switch (cmd) {
       console.error(`${"!".repeat(64)}\n!! PARTIAL RUN (--only ${only}). NOT RUN:\n${off.map((k) => `!!   ✗ ${skippedNames[k]}`).join("\n")}\n!! Defects those suites catch will not be found. Drop --only for a full check.\n${"!".repeat(64)}`);
     }
     if (!skipPrepare && !lastFailed) {
-      const st = await forward(process.execPath, [join(root, "playwright/prepare.mjs")], { stdio: "inherit", env });
-      if (st !== 0) { console.error("babysitter e2e: prepare failed (set BASE_URL or baseURL in babysitter.config.json; LOGIN_EMAIL / LOGIN_PASSWORD for signed-in pages). --skip-prepare to run on the last crawl."); process.exit(st ?? 1); }
+      const st = await phase("prepare (sign-in + crawl)", () => forward(process.execPath, [join(root, "playwright/prepare.mjs")], { stdio: "inherit", env }));
+      if (st !== 0) { console.error("babysitter e2e: prepare failed (set BASE_URL or baseURL in babysitter.config.json; LOGIN_EMAIL / LOGIN_PASSWORD for signed-in pages). --skip-prepare to run on the last crawl."); await quit(st ?? 1); }
     }
     // --changed / --since: the routes the change reaches (after prepare: the crawl is fresh)
     let selection = null;
@@ -272,8 +372,8 @@ switch (cmd) {
         wf(f, JSON.stringify({ at: new Date().toISOString(), base, routes: selection.routes, why: res.routes }, null, 2));
         env.BABYSITTER_SELECTED = f;
         if (!res.routes.length) {
-          console.log("\nNothing to check: the change reaches no page (the findings of the last run stand). Run without --changed for a full check.");
-          process.exit(0);
+          console.log(`\nNothing to check: the change reaches no page (the findings of the last run stand). ${changedDefault ? "`e2e --full`" : "Run without --changed"} for a full check.`);
+          await quit(0);
         }
       }
     }
@@ -294,24 +394,30 @@ switch (cmd) {
         console.error(`babysitter e2e: text pass — every route read once${jevOn ? ", Jev reads the copy" : " (Jev off: no token — copy checked by rules only)"}…`);
         // 5.7.1: --changed reads only the selected routes; the rest of the site's copy comes from the last read
         const tenv = env.BABYSITTER_SELECTED ? { ...env, BABYSITTER_TEXT_ONLY: env.BABYSITTER_SELECTED } : env;
-        await forward(process.execPath, [join(root, "bin/text-pass.mjs"), "--no-merge", ...(jevOn ? [] : ["--no-jev"])], { stdio: "inherit", env: tenv });
+        await phase("text pass", () => forward(process.execPath, [join(root, "bin/text-pass.mjs"), "--no-merge", ...(jevOn ? [] : ["--no-jev"])], { stdio: "inherit", env: tenv }));
         const after = (() => { try { return statSync0(textFile).mtimeMs; } catch { return 0; } })();
         if (after > before) { textPass = textFile; env.BABYSITTER_TEXT_PASS = textFile; }
         else console.error("babysitter e2e: the text pass did not finish — content.spec runs its copy checks as before.");
       } else console.error(noJev ? "babysitter e2e: Jev off (--no-jev) — copy checked by rules only (content.spec)." : "babysitter e2e: Jev off: no token — copy checked by rules only (content.spec). --fast reads the copy once without Jev.");
     }
-    // --fast: the plan of the smaller matrix (after the text pass: it knows which roles see the same page)
-    if (fast) {
-      const { buildFastPlan } = await import("../lib/fast-plan.js");
+    // the viewport plan (6.0.0 default of the page engine; --fast): 390 + 1440 for every route, 768 once per page
+    // template (after the text pass: it knows which roles see the same page). --full-matrix: every route at 5 widths.
+    const planOn = fast || (eng === "page" && !fullMatrix);
+    if (planOn) {
+      const { buildFastPlan, describeFastPlan } = await import("../lib/fast-plan.js");
       const { loadConfig: lc3, loadRoutes: lr3 } = await import("../playwright/project.js");
+      const { pageFamilies } = await import("../lib/page-templates.js");
       process.env.BABYSITTER_ROOT = ROOT;
       let tp = [];
       try { tp = JSON.parse(rf(join(ROOT, ".babysitter/text-pages.json"), "utf8")).pages || []; } catch { }
-      const plan = buildFastPlan(lr3(lc3()), textPass ? tp : []);
+      let families = null;
+      try { families = pageFamilies(ROOT); } catch { families = null; }
+      const plan = buildFastPlan(lr3(lc3()), textPass ? tp : [], { families });
       md(join(ROOT, ".babysitter"), { recursive: true });
       wf(join(ROOT, ".babysitter/fast-plan.json"), JSON.stringify(plan, null, 2));
       env.BABYSITTER_FAST_PLAN = join(ROOT, ".babysitter/fast-plan.json");
-      console.error(`babysitter e2e --fast: viewports 390 + 1440, 768 on ${plan.midRoutes.length} of ${plan.of} route(s) (one per template), ${Object.keys(plan.drop).length} role duplicate(s) checked once, express on — every check not run is listed as by design scope.`);
+      if (!fast) env.BABYSITTER_VIEWPORT_PLAN = "1";
+      console.error(`babysitter e2e${fast ? " --fast" : ""}: viewports 390 + 1440, ${describeFastPlan(plan)}; ${Object.keys(plan.drop).length} role duplicate(s) checked once — every check not run is listed as by design scope (--full-matrix: every route at 360/390/768/1280/1440).`);
     }
     // a --reporter on the command line replaces the config's reporters: keep the JSON report the summary, findings.json,
     // fix-plan and the Stop hook read (a live run with --reporter=line once left nothing to summarise)
@@ -322,8 +428,30 @@ switch (cmd) {
       if (val && !/(^|,)json(,|$)/.test(val)) { if (m[1] !== undefined) args[i] = `--reporter=${val},json`; else args[i + 1] = `${val},json`; }
       env.PLAYWRIGHT_JSON_OUTPUT_NAME = join(ROOT, ".babysitter/report.json");
     }
+    // 6.0.0 page engine: a spec file named on the command line (`e2e forms.spec`) means that suite — its per-route
+    // checks run inside the page tests (page.spec.js, only that suite's) and its site-wide tests in its own file
+    if (eng === "page") {
+      const named = args.filter((a) => /^[\w-]+\.spec(\.js)?$/.test(a)).map((a) => a.replace(/\.spec(\.js)?$/, "")).filter((n) => existsSync(join(root, "playwright/suites", `${n}.js`)));
+      if (named.length) { env.BABYSITTER_PAGE_SUITES = named.join(","); args.push("page.spec", "snapshots.setup"); }
+      // the site-wide tests run as a teardown project, which Playwright runs in full: their filters go by env
+      const siteFiles = named.length ? named : only && only !== "product" ? SUITES[only].map((x) => x.replace(/\.spec$/, "")) : null;
+      if (only === "product") env.BABYSITTER_SITE_FILES = "none";
+      else if (siteFiles) env.BABYSITTER_SITE_FILES = siteFiles.join(",");
+      if (env.BABYSITTER_EXPRESS_GREP) env.BABYSITTER_SITE_GREP = env.BABYSITTER_EXPRESS_GREP;
+      if (env.BABYSITTER_EXPRESS_GREP_INVERT) env.BABYSITTER_SITE_GREP_INVERT = env.BABYSITTER_EXPRESS_GREP_INVERT;
+      if (lastFailed) {
+        // only the site-wide tests that failed last time (by their exact title), none when none did
+        try {
+          const { results } = await import("../lib/run-summary.js");
+          const prev = results(JSON.parse(rf(join(ROOT, ".babysitter/report.json"), "utf8")));
+          const titles = [...new Set(prev.filter((r) => !r.express && r.title !== "snapshot store: a fresh one for this run" && /(failed|timedOut|interrupted)/.test(r.status) && /site-wide|cookie settings|signed in/.test(r.path.slice(1, -1).join(" "))).map((r) => r.title))];
+          if (titles.length) env.BABYSITTER_SITE_GREP = `/^.*(?:${titles.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$/`;
+          else env.BABYSITTER_SITE_FILES = "none";
+        } catch { }
+      }
+    }
     if (only === "product") args.unshift("--project=product");
-    else if (only) args.unshift(...SUITES[only]);
+    else if (only) args.unshift(...SUITES[only], ...(eng === "page" ? ["page.spec", "snapshots.setup"] : []));
     // a run that crashed before Playwright wrote its report (a config that does not load, a missing browser) is a
     // failure, loudly — never a quiet summary of nothing, or of the previous run's report
     const reportFile = env.PLAYWRIGHT_JSON_OUTPUT_NAME || join(ROOT, ".babysitter/report.json");
@@ -331,13 +459,18 @@ switch (cmd) {
     const mtime = () => { try { return statSync(reportFile).mtimeMs; } catch { return null; } };
     const before = mtime();
     const t0 = Date.now();
-    let status = await playwright(args, env);
+    // 6.1.0: the code this run checks (the freshness gate compares it with the code at push time)
+    const startedAt = new Date().toISOString();
+    const checkedTree = await (async () => { try { const { treeState } = await import("../lib/freshness.js"); return treeState(ROOT); } catch { return {}; } })();
+    let status = await phase("checks (Playwright)", () => playwright(args, env));
+    if (server) await phase("server stop", () => server.stop());
     const fresh = mtime() !== null && mtime() !== before;
-    try { md(join(ROOT, ".babysitter"), { recursive: true }); wf(modeFile, JSON.stringify({ express, at: new Date().toISOString(), ms: Date.now() - t0 })); } catch { }
+    try { md(join(ROOT, ".babysitter"), { recursive: true }); const subset = process.env.BABYSITTER_GATE === "1" || !!env.BABYSITTER_EXPRESS_GREP || args.some((a) => /^(-g|--grep)(=|$)/.test(a));
+      wf(modeFile, JSON.stringify(subset && lastMode?.head ? { ...lastMode, gate: { at: startedAt, status, ...checkedTree } } : { express: eng === "express", engine: eng, at: startedAt, ms: Date.now() - t0, ...checkedTree, full: !changedFlag && !since && !lastFailed && !only && !process.env.ROUTES })); } catch { }
     if (!fresh) {
       console.error(`\n${"✗".repeat(3)} babysitter e2e: Playwright stopped before it wrote a report (exit ${status}) — nothing was checked.\n    The error is printed above. Common causes: a browser that is not installed (npx playwright install chrome), a\n    BASE_URL that does not answer, a Node version the installed @playwright/test does not support.`);
       if (banner) console.error(banner);
-      process.exit(status || 1);
+      await quit(status || 1);
     }
     // the summary: what ran, what did not, failures by page, and the command that re-checks only the failures
     try {
@@ -346,10 +479,10 @@ switch (cmd) {
       process.env.BABYSITTER_ROOT = ROOT;
       const cfg = loadConfig();
       const vps = viewports(cfg, env).map((v) => v.name);
-      const full = viewports(cfg, { ...env, BABYSITTER_PROFILE: "", VIEWPORTS: "", BABYSITTER_FAST: "" }).map((v) => v.name);
-      const byDesign = fast ? full.filter((v) => !vps.includes(v)) : [];
+      const full = viewports(cfg, { ...env, BABYSITTER_PROFILE: "", VIEWPORTS: "", BABYSITTER_FAST: "", BABYSITTER_FULL_MATRIX: "1" }).map((v) => v.name);
+      const byDesign = planOn ? full.filter((v) => !vps.includes(v)) : [];
       const RUN = existsSync(join(ROOT, "node_modules/claudes-babysitter/bin/babysitter.mjs")) ? "npx --no babysitter" : `node ${relative(ROOT, join(root, "bin/babysitter.mjs")) || join(root, "bin/babysitter.mjs")}`;
-      const sum = summarize({ root: ROOT, only, args, cfg, configured: { viewports: fast ? vps : full }, byDesign: byDesign.length ? [`viewports ${byDesign.join(", ")} (--fast: 390 + 1440 for every route, 768 on a sample)`] : [], lastFailed, selection, textPass, rerun: `${RUN} e2e --skip-prepare --last-failed${only ? ` --only ${only}` : ""}${env.BABYSITTER_PROFILE === "quick" ? " --quick" : ""}${express ? " --express" : ""}` });
+      const sum = summarize({ root: ROOT, only, args, cfg, configured: { viewports: planOn ? vps : full }, byDesign: byDesign.length ? [`viewports ${byDesign.join(", ")} (${fast ? "--fast" : "viewport plan"}: 390 + 1440 for every route, 768 on a sample; --full-matrix runs every width)`] : [], lastFailed, selection, textPass, phases, engine: eng, rerun: `${RUN} e2e --skip-prepare --last-failed${only ? ` --only ${only}` : ""}${env.BABYSITTER_PROFILE === "quick" ? " --quick" : ""}${eng === "express" ? " --express" : eng === "classic" ? " --classic" : ""}` });
       console.log(`\n${sum.text}`);
       if (sum.textBlocking && !status) status = 1;
       // Jev triage of every finding of the run (ordering only), when Jev is on
@@ -357,7 +490,7 @@ switch (cmd) {
       if (!status && sum.rolesNotChecked?.length) status = 1;
       // 5.7.0: a login / role / test account babysitter.config.json declares, missing at run time: partial, and fails
       if (!status && sum.setupRequired?.length) status = 1;
-      if (vps.length < full.length && !fast) console.log(`(--quick / VIEWPORTS: ${vps.join(", ")} of ${full.join(", ")})`);
+      if (vps.length < full.length && !planOn) console.log(`(--quick / VIEWPORTS: ${vps.join(", ")} of ${full.join(", ")})`);
     } catch (e) { console.error(`babysitter e2e: summary failed: ${e.message}`); }
     if (banner) console.error(banner);
     process.exit(status);
@@ -367,6 +500,6 @@ switch (cmd) {
   case "after-merge": node("bin/after-merge.mjs", rest); break;
   case "misses": node("bin/misses.mjs", rest); break;
   default:
-    console.log("usage: babysitter <init|update|check|version-check|doctor|audit|content|prepare|test-ui|e2e|fix-plan|after-merge|misses> [...]\n  e2e [--skip-prepare] [--quick] [--only ui|acceptance|content|product] [--last-failed] [--express [--no-cache]] [--changed | --since <ref>]\n  init [repo] [--new|--existing] [--link|--vendor] [--ci] [--url URL] [--dev-url URL] [--dry-run] [--no-install] [--yes] [--force]");
+    console.log("usage: babysitter <init|update|check|version-check|doctor|structure|gate|audit|content|prepare|test-ui|e2e|fix-plan|after-merge|misses> [...]\n  e2e [--skip-prepare] [--quick] [--only ui|acceptance|content|product] [--last-failed] [--full | --changed | --since <ref>] [--full-matrix] [--server build|dev|url] [--classic | --express] [--no-cache]\n  init [repo] [--new|--existing] [--link|--vendor] [--ci] [--url URL] [--dev-url URL] [--dry-run] [--no-install] [--yes] [--force]");
     process.exit(cmd ? 2 : 0);
 }

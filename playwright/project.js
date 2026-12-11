@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { selectLocales, localize } from "../lib/locales.js";
+import { engine } from "../lib/engine.js";
 
 /** @typedef {{ path: string, auth: boolean, role?: string, template?: string }} Route */
 
@@ -75,8 +76,8 @@ export async function applyLocale(context, loc, baseURL) {
 export { localize };
 
 /**
- * Viewports. Default: 360 (the narrowest phone in the testers' cards), 390, 768, 1280, 1440 — layout and overflow are
- * checked at every one. `--quick` (BABYSITTER_PROFILE=quick) runs 390 + 1440 only; babysitter.config.json → viewports
+ * Viewports. 6.0.0 default (page engine): 390 + 1440 for every route, 768 once per page template; --full-matrix /
+ * the classic engine: 360 (the narrowest phone in the testers' cards), 390, 768, 1280, 1440. `--quick` (BABYSITTER_PROFILE=quick) runs 390 + 1440 only; babysitter.config.json → viewports
  * ([360, 1440] or [{ name, width, height }]) or env VIEWPORTS=360,1280 pick others.
  */
 export const VIEWPORTS = [
@@ -99,10 +100,15 @@ export function viewports(cfg = loadConfig(), env = process.env) {
 const globMatch = (pat, name) => /[*?]/.test(pat) && new RegExp(`^${pat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i").test(name);
 function viewportsAll(cfg, env) {
   const named = (w) => VIEWPORTS.find((v) => v.width === Number(w)) || { name: `${Number(w) < 768 ? "mobile" : Number(w) < 1024 ? "tablet" : Number(w) < 1400 ? "laptop" : "desktop"}-${w}`, width: Number(w), height: Number(w) < 768 ? 800 : 900 };
-  if (!env.VIEWPORTS && env.BABYSITTER_FAST === "1" && !(Array.isArray(cfg.viewports) && cfg.viewports.length)) return [390, 768, 1440].map(named);
   if (env.VIEWPORTS) return env.VIEWPORTS.split(",").map((s) => s.trim()).filter(Boolean).map(named);
   if ((env.BABYSITTER_PROFILE || cfg.profile) === "quick") return VIEWPORTS.filter((v) => v.width === 390 || v.width === 1440);
   if (Array.isArray(cfg.viewports) && cfg.viewports.length) return cfg.viewports.map((v) => (typeof v === "object" ? v : named(v)));
+  // 6.0.0: the viewport plan — 390 + 1440 for every route, 768 once per page template (lib/fast-plan.js) — is the
+  // default of the page engine and of --fast; --full-matrix (BABYSITTER_FULL_MATRIX=1) and the classic engine keep all
+  // five. No check depends on 360 or 1280 alone: the 2.5 word breaks at 360 are measured from the 390 page test
+  // (resized), and nothing is laid out only between 1024 and 1439 that 1440 and 768 do not show.
+  if (env.BABYSITTER_FULL_MATRIX === "1") return VIEWPORTS;
+  if (env.BABYSITTER_FAST === "1" || engine(env) === "page") return [390, 768, 1440].map(named);
   return VIEWPORTS;
 }
 

@@ -39,3 +39,22 @@ jobs:
         env:
           BASE: ${{ github.base_ref }} # via env, never interpolated into the script
         run: npx --no babysitter audit --diff "origin/$BASE" # --no: only the pinned local copy, never a download
+
+  # 6.1.0: the gate's browser checks (gate.checks: M1, A5, 2.25, CT10, B4) on every route of the PR's build.
+  # Needs the app to build without secrets; `gate.browser: false` in babysitter.config.json skips the browser part.
+  browser-gate:
+    name: Browser gate (M1, A5, 2.25, CT10, B4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install
+        run: npm ci
+      - name: Browsers
+        run: npx --no playwright install --with-deps chromium webkit # webkit: R1 in Safari (invariants.webkit)
+      - name: Babysitter gate
+        run: npx --no babysitter gate --ci

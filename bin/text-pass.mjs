@@ -90,13 +90,18 @@ try {
 // ───────── Jev ─────────
 const prov = jevProvider(process.env, cfg);
 const jevOn = !flag("no-jev") && jc.enabled && prov.ok;
-let jev = null, jevNote = "";
+let jev = null, jevNote = "", llmFindings = [];
 if (!jevOn) jevNote = flag("no-jev") || !jc.enabled ? "Jev off (--no-jev / jev.enabled: false) — copy checked by rules only" : "Jev off: no token — copy checked by rules only";
 else {
   const J = makeJev({ cache: join(ROOT, ".babysitter/jev-cache"), concurrency: jc.concurrency, deadlineMin: jc.deadlineMin, budgetUsd: jc.budgetUsd, cfg, log });
   try {
     jev = await jevTextPass(J, pages, { cfg, facts, context, det: det.map((d) => ({ ...d, key: d.key })), notReached, status, log });
   } catch (e) { jevNote = `Jev stopped: ${e.message}`; log(jevNote); }
+  // 6.1.0: the optional extraction pass over the facts registry (llm.extract: true) — soft findings with the quote
+  if (cfg.llm?.extract && cfg.facts) {
+    try { const { factsPass } = await import("../lib/llm-extract.js"); llmFindings = await factsPass(J, pages, cfg.facts, { min: cfg.llm.min ?? 0.7 }); }
+    catch (e) { log(`LLM extraction pass stopped: ${e.message}`); }
+  }
 }
 const levels = { hard: 0, jev: 0, disagrees: 0, unsure: 0, agrees: 0 };
 for (const f of jev?.findings || []) if (f.level in levels) levels[f.level]++;
@@ -113,7 +118,7 @@ const ms = Date.now() - t0;
 const result = {
   at: new Date().toISOString(), ms, readMs: tRead, loads, pages: pages.length, notReached,
   jev: jev ? { on: true, provider: prov.provider, calls: jev.stats.calls, cached: jev.stats.cached, failed: jev.stats.failed, costUsd: +jev.stats.cost.toFixed(4), budgetUsd: jc.budgetUsd, budgetHit: jev.stats.budgetHit, deadlineHit: jev.stats.deadlineHit, questions: jev.stats.questions, claims: jev.stats.claims, rules: jev.stats.rules, unread: jev.stats.unread, ms: jev.stats.ms, levels, min: jc.min } : { on: false, note: jevNote },
-  findings: [...detEntries, ...jevEntries],
+  findings: [...detEntries, ...jevEntries, ...llmFindings],
   unsure: (jev?.findings || []).filter((f) => f.level === "unsure").map((f) => ({ rule: f.rule, p: f.p, route: f.page?.route || null, key: f.key, quote: f.quote, section: f.section, other: f.other || null, what: f.what })),
   soft: soft.map((d) => ({ route: d.route, what: d.what, where: d.where })),
 };

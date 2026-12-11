@@ -208,7 +208,7 @@ try {
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
   const BASE = `http://127.0.0.1:${srv.address().port}`;
   const e2e = (d, args) => new Promise((res) => {
-    const c = spawn(process.execPath, [BIN, "e2e", "--skip-prepare", ...args], { cwd: d, env: { ...env, BABYSITTER_ROOT: d, BASE_URL: BASE } });
+    const c = spawn(process.execPath, [BIN, "e2e", "--full", "--skip-prepare", ...args], { cwd: d, env: { ...env, BABYSITTER_ROOT: d, BASE_URL: BASE } });
     let out = ""; c.stdout.on("data", (x) => (out += x)); c.stderr.on("data", (x) => (out += x));
     c.on("close", (code) => res({ code, out }));
   });

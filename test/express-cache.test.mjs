@@ -21,7 +21,7 @@ const root = mkdtempSync(join(tmpdir(), "bs-cache-"));
 writeFileSync(join(root, "babysitter.config.json"), "{}");
 const run = (extra = {}) => new Promise((res) => {
   const report = join(root, "report.json");
-  const c = spawn(process.execPath, [join(TOOL, "node_modules/@playwright/test/cli.js"), "test", "-c", join(DIR, "playwright.config.mjs")], { cwd: DIR, env: { ...process.env, BASE_URL: BASE, REPORT_FILE: report, BABYSITTER_ROOT: root, BABYSITTER_EXPRESS: "1", ...extra } });
+  const c = spawn(process.execPath, [join(TOOL, "node_modules/@playwright/test/cli.js"), "test", "-c", join(DIR, "playwright.config.mjs")], { cwd: DIR, env: { ...process.env, BASE_URL: BASE, REPORT_FILE: report, BABYSITTER_ROOT: root, BABYSITTER_ENGINE: "express", BABYSITTER_EXPRESS: "1", ...extra } });
   let out = "";
   c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
   c.on("close", () => { try { const r = resultsWithExpress(JSON.parse(readFileSync(report, "utf8"))); res({ out, by: Object.fromEntries(r.list.map((x) => [x.title, x])) }); } catch (e) { res({ out, error: e }); } });

@@ -47,7 +47,8 @@ for (const v of [9, 8]) {
     const d = repo(v);
     assert.ok(huskyScriptsDir(d).endsWith(".husky"), huskyScriptsDir(d));
     assert.ok(hookScript(d, "pre-commit").endsWith(".husky/pre-commit"));
-    assert.equal(gitHooks(wiringStatus(d)).length, 3, JSON.stringify(wiringStatus(d).missing));
+    // pre-commit, post-merge, post-rewrite and (6.1.0) pre-push
+    assert.equal(gitHooks(wiringStatus(d)).length, 4, JSON.stringify(wiringStatus(d).missing));
     const stub = v === 9 ? readFileSync(join(d, ".husky/_/pre-commit"), "utf8") : null;
     const r = installHooks(d);
     assert.equal(r.status, 0, r.stderr);
@@ -56,6 +57,7 @@ for (const v of [9, 8]) {
     assert.match(pre, /claudes-babysitter pre-commit gate[\s\S]*hook-pre-commit\.mjs/);
     assert.match(readFileSync(join(d, ".husky/post-merge"), "utf8"), /after-merge\.mjs/);
     assert.match(readFileSync(join(d, ".husky/post-rewrite"), "utf8"), /after-merge\.mjs/);
+    assert.match(readFileSync(join(d, ".husky/pre-push"), "utf8"), /claudes-babysitter pre-push gate[\s\S]*hook-pre-push\.mjs/);
     if (stub !== null) assert.equal(readFileSync(join(d, ".husky/_/pre-commit"), "utf8"), stub, "the husky stub is not edited");
     assert.deepEqual(gitHooks(wiringStatus(d)), [], "no false NOT WIRED");
     // idempotent

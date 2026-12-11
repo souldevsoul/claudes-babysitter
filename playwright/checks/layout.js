@@ -517,9 +517,10 @@ export async function textBreaks(page) {
  *          right-aligned values, or offset from them), at every width. HTML tables and role=table/grid.
  * Centred blocks, overlays (fixed/sticky), the header bar and things narrower than 40 px are left out.
  */
-export async function alignment(page) {
+/** @param {{ figureAlign?: "right" | "left" | "center" }} [o] how the product aligns figure columns (layout.tableFigureAlign) */
+export async function alignment(page, { figureAlign = "right" } = {}) {
   await ensure(page);
-  return page.evaluate(() => {
+  return page.evaluate((figureAlign) => {
     const W = window, L = W.__ly;
     const hard = [], soft = [];
     const MIN = 2, MAX = 12;
@@ -682,6 +683,14 @@ export async function alignment(page) {
         const decs = ds.map((x) => x.d.dec);
         const decAligned = decs.every((v) => v !== null) && spread(decs) <= 2;
         const name = L.clean(h.textContent).slice(0, 30) || `column ${j + 1}`;
+        // 6.1.0: the product may set figures left or centred (layout.tableFigureAlign): then the digits' start /
+        // centre is the edge, applied the same way in every figure column
+        if (figureAlign === "left" || figureAlign === "center") {
+          const edge = (x) => (figureAlign === "left" ? x.k.l - x.b.l : (x.k.l + x.k.r) / 2 - (x.b.l + x.b.r) / 2);
+          const off = spread(ds.map(edge));
+          if (off > 3) hard.push(L.at(ds[0].c, `table column "${name}": figures are not ${figureAlign === "left" ? "left-aligned" : "centred"} as layout.tableFigureAlign says (${Math.round(off)} px apart: "${ds.map((x) => cellText(x.c)).slice(0, 3).join('", "')}") [2.4]`));
+          return;
+        }
         if (right > 3 && !decAligned) {
           const inkRight = spread(ds.map((x) => x.k.r));
           const marked = ds.filter((x) => MARK.test(cellText(x.c)));
@@ -765,7 +774,7 @@ export async function alignment(page) {
       });
     }
     return { hard, soft };
-  });
+  }, figureAlign);
 }
 
 /* ───────────────────────── 7. excess empty space (2.7, empty-space) ───────────────────────── */
@@ -1485,7 +1494,7 @@ const findSwitcher = (codes) => {
  * by one, then the original is put back). Hard/soft per moneyIssues; soft: a header balance in money while the
  * product sells credits. Without a switcher only the current currency is checked. At most `max` currencies.
  */
-export async function moneyFormat(page, max = 8, { rateDecimals = 4, each = null, onEach = null } = {}) {
+export async function moneyFormat(page, max = 8, { rateDecimals = 4, each = null, onEach = null, bundleTolerance = null } = {}) {
   await ensure(page);
   const hard = [], soft = [], notTested = [], tested = [], records = [];
   const { CREDIT_AMOUNT_SRC } = await import("../../lib/money-model.js");
@@ -1500,7 +1509,7 @@ export async function moneyFormat(page, max = 8, { rateDecimals = 4, each = null
     const pre = (list) => list.map((f) => ({ ...f, what: label ? `in ${label}: ${f.what}` : f.what }));
     hard.push(...pre(M.rateMismatches(r)), ...pre(M.bracketRepeats(r)), ...pre(await M.calculatorCheck(page, r.calculators).catch(() => [])));
     // 5.9.0 B6: a bundle costs the sum of its parts (less a stated saving); a converted currency may round each by a unit
-    hard.push(...pre(M.bundleMismatches(await M.bundlePrices(page).catch(() => []), { converted: !!label })));
+    hard.push(...pre(M.bundleMismatches(await M.bundlePrices(page).catch(() => []), { converted: !!label, tolerance: bundleTolerance })));
     // the site-wide comparison reads more in the same currency (a top-up dialog) before the next switch
     if (onEach) await onEach(label || sw0?.current || "", records[records.length - 1]).catch(() => {});
   };

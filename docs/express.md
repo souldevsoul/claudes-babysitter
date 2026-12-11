@@ -1,3 +1,8 @@
+> **6.0.0:** the default engine is now the *page engine* ([speed.md](speed.md)) — express mode extended to every suite
+> of a route on one load, with the site-wide tests reading the page tests' snapshots. `--express` below is the 5.x
+> express engine (one load per route per suite file); `e2e` without flags is no longer the per-check reference —
+> `e2e --classic` is. `--changed` is the local default (`--full` for every route).
+
 # Express runs: one load per page, only what a change touches
 
 `babysitter e2e` opens the page again for every check: about 117 page loads per route × viewport × locale × role, and

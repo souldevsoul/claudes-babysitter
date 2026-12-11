@@ -159,13 +159,23 @@ try {
   await t("e2e: a boolean flag never swallows the spec file after it (`e2e --skip-prepare --quick forms.spec` runs forms.spec only)", async () => {
     const d = project();
     writeFileSync(join(d, "babysitter.config.json"), JSON.stringify({ baseURL: "http://127.0.0.1:9", routes: ["/"] }));
-    const r = spawnSync(process.execPath, [BIN, "e2e", "--skip-prepare", "--quick", "forms.spec", "--list"], { cwd: d, encoding: "utf8", env: { ...env, BABYSITTER_ROOT: d } });
+    // the classic engine: one test per check, so the named spec is the one file listed
+    const r = spawnSync(process.execPath, [BIN, "e2e", "--classic", "--full", "--skip-prepare", "--quick", "forms.spec", "--list"], { cwd: d, encoding: "utf8", env: { ...env, BABYSITTER_ROOT: d } });
     const o = r.stdout + r.stderr;
-    assert.match(o, /Total: \d+ tests? in 1 file/, o.slice(-1500));
+    // forms.spec.js plus playwright/suites/forms.js (6.0.0: the per-route checks live there; Playwright counts the file a test is declared in)
+    assert.match(o, /Total: \d+ tests? in [12] files?/, o.slice(-1500));
     assert.match(o, /forms\.spec\.js/);
     assert.ok(!/layout\.spec\.js|content\.spec\.js/.test(o), "only the named spec");
     const listed = o.split("\n").filter((l) => /^\s+\[[\w-]+\] › /.test(l));
     assert.ok(listed.length && listed.every((l) => /\[(mobile-390|desktop-1440)\]/.test(l)), `--quick still applies: ${listed.slice(0, 3).join(" | ")}`);
+    // 6.0.0 page engine: the named suite runs in the page tests (page.spec.js) plus its own site-wide tests; no other suite
+    const p = spawnSync(process.execPath, [BIN, "e2e", "--full", "--skip-prepare", "--quick", "forms.spec", "--list"], { cwd: d, encoding: "utf8", env: { ...env, BABYSITTER_ROOT: d } });
+    const po = p.stdout + p.stderr;
+    assert.match(po, /page\.spec|express\.js:\d+:\d+ › page \//, po.slice(-1500));
+    assert.match(po, /forms\.spec\.js/);
+    const plisted = po.split("\n").filter((l) => /^\s+\[[^\]]+\] › /.test(l));
+    assert.ok(!plisted.some((l) => /layout\.spec\.js|content\.spec\.js|acceptance\.spec\.js/.test(l)), "only the named suite's site-wide tests");
+    assert.ok(plisted.length && plisted.every((l) => /\[(mobile-390|desktop-1440)( · (setup|site-wide))?\]/.test(l)), `--quick still applies: ${plisted.slice(0, 3).join(" | ")}`);
   });
 } finally {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });

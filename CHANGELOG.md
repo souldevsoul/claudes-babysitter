@@ -2,6 +2,109 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.1.0 — the site's structure, invariants, the push gate (2026-12-10)
+
+144 tester cards on HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU and SHORTLIST, read against the documented checks: 55
+covered, 51 partly, 35 not, 3 out of scope. This release closes the gaps with rules that compare a product with itself
+(never with another product, never with a look) and with settings for what is a product's own choice. The card-by-card
+table: `docs/coverage-tester-cards.md`.
+
+**Static: the site's structure** (`lib/structure.js`, `babysitter structure`, docs/structure.md) — runs with the copy
+rules in `content`, `check`, the hooks and CI: R2 menu map, R3 legal set, R4 one fact one value (`facts:`, plans of the
+pricing source), R5 money sanity, R9 short balance → Top up, R10 one label one destination, R12 account doors, R13 one
+time zone / typed dates.
+
+**Rendered: invariants** (`playwright/invariants.spec.js`, docs/invariants.md): R1 scroll after navigation (header link
+from a scrolled page, GET search form, #anchors on phones), R2 one lit menu item, R5 pricing cards, R6 one character per
+line at 360, R7 painted over glyphs (pixel-confirmed; and at 1024), R8 a list's trailing controls, R11 gaps per
+template, R12 account doors probed, R13 date round trip, R14 auth geometry, R15 counters, R16 edge discipline (new from
+the cards).
+
+**Registries**: `facts:` (R4), `terms:` (a glossary entry for CT17 and an N8 synonym set); an optional LLM extraction
+pass (`llm.extract`, off by default) for facts stated as conditions — soft findings with the quoted sentence.
+
+**doctor** validates babysitter.config.json against the app: unknown keys, routes / roles / auth pages that are not
+pages, currencies against the app's list, facts, terms, menus, setting values; exits 1 on an error. Shows freshness.
+
+**The gate**: `babysitter gate` — pre-push hook (installed by init / install-hooks, husky too) and a `browser-gate` CI
+job: `gate.checks` (M1, A5, 2.25, CT10, B4) in a browser on the changed routes (every route in CI), then the freshness
+gate (`lib/freshness.js`: `e2e` records the commit and the uncommitted UI files it checked). The Stop hook notes stale
+results (`gate.stopHook: "block"` blocks). `doctor` lists a missing pre-push hook as not wired. Stale results only
+warn by default (`gate.freshness: "warn"`): the push goes through with the message until the owner sets `"block"`.
+
+**R1 in WebKit**: a `webkit-390` project runs R1 alone in WebKit; on by default in CI, opt-in locally
+(`BABYSITTER_WEBKIT=1` / `invariants.webkit`). The CI template installs webkit.
+
+**Declared style choices S1–S8** (`lib/choices.js`, `playwright/checks/choices.js`): `layout.cardColumns`,
+`layout.phoneTables`, `layout.phonePrimaryButton`, `layout.cardSlots`, `layout.sectionIntro`, `layout.tableCellVAlign`,
+`layout.figureCaptionAlign`, `nav.menuOrder`. The product declares; undeclared ones are not checked, or checked for
+one way per page where mixing is the defect. **R17** `footer.audience: "public"` and **R18** `content.selfWords`
+(static). **6.4** also fails small text (< 16 px) with negative letter-spacing (`layout.smallTextTracking`). **F1**
+`acceptance.footerManageCookies: "forbidden"`. **FM3** `forms.clearPasswordsOnError`. doctor validates the new values.
+
+**Changed checks**: 3.8 follows 4 links (`invariants.navLinks`) and `invariants.footerAnchor: "top"`; FM6 asks for a
+Top-up link in its note; D1 also requests the source's internal links; C1 `acceptance.cookieCategories: "standard"`;
+2.4 `layout.tableFigureAlign`; B6 `money.bundleTolerance`; 1.3/1.16 counts button styles (`consistency.buttonStyles`,
+4).
+
+**Seeded-defect harness**: `test/seeded-defects.test.mjs` (no browser: every rule silent on a clean product, firing on
+its own seeded defect and only there; doctor; freshness) and `test/seeded-browser.test.mjs` (rendered pages).
+
+**Not measured in this release**: the browser checks (R1, R2 rendered, R5–R8, R11–R16, the gate's browser part, the
+changed 3.8 / FM6 / D1 / C1 / 2.4 / B6) were written and listed (`playwright test --list`) but not run against a browser;
+`test/seeded-browser.test.mjs` was not run. Their false-positive rate on real products is unknown.
+
+## 6.0.0 — one load per page: the page engine (2026-12-10)
+
+A full run took hours (VETTED express, 30 routes, 1 worker: 5.15 h; OPENER, 21 routes, 6 workers: 2 h): the same
+page was loaded ~85–117 times per viewport, with fixed sleeps on every load, at five widths, against `next dev`.
+6.0.0 changes how the checks are fed, not what they check. Details: `docs/speed.md`.
+
+**Breaking**
+- `babysitter e2e` runs the **page engine** (`lib/engine.js`, `playwright/page.spec.js`): one Playwright test per
+  route × viewport × role runs every suite's per-route checks on one load. Each check is still reported under its own
+  spec file and describe, so findings.json, fix-plan, `--last-failed` and the Stop hook read it as before. `--classic`
+  is the 5.x engine (a fresh page per check), `--express` the 5.x express engine.
+- **Viewports**: 390 + 1440 for every route, 768 once per page template; `--full-matrix` for 360/390/768/1280/1440.
+- **Local runs check the routes a change reaches** (`--changed`) unless `--full`; CI (`CI=true`) runs every route.
+  `changedByDefault: false` in the config keeps full runs locally.
+- **The app is a production build** when no `baseURL` is set (`server: "build"`: `next build` reused while the sources
+  are unchanged, `next start` on a free port, stopped at the end); `--server dev` / `url`. A set `baseURL` is used as
+  before.
+- **DPR 1** in the page engine (6.10 opens its own DPR 2 page); `deviceScaleFactor` in the config overrides.
+- Playwright projects: per viewport `<vp> · setup`, `<vp>` (page tests), `<vp> · site-wide` (teardown: after the page
+  tests). The run summary and findings.json still name the viewport alone.
+- The per-route checks moved from `playwright/<suite>.spec.js` to `playwright/suites/<suite>.js` (the spec files keep
+  their site-wide tests and register the per-route ones in the classic / express engines).
+- Every suite opens a page the same way (`playwright/load.js`): measured readiness instead of fixed sleeps; analytics
+  requests answered in the browser (`load.blockAnalytics`, `load.block`). The classic engine keeps the 5.x waits.
+
+**Faster, the same checks**
+- The site-wide tests (1.3/1.16, 1.20 ×2, 1.17, 3.7/6.5/2.7/2.22/1.2 site-wide, N7–N11/FL2, D1) read what the page tests
+  collected (`playwright/snapshots.js`, `collectors.js`); a route without a snapshot is opened as before.
+- Width-independent checks run once per route (at the widest viewport); checks of the shell alone once per distinct
+  shell × viewport × role; the state walk and interaction checks (and the site-wide 6.12 clicks) once per interaction
+  print (shell + the page's own controls). Each such skip is a by-design scope skip naming where the check ran.
+  `engine.widthOnce: false`, `engine.dedupe: false` turn them off.
+- A check that only hovers, moves the mouse, focuses or scrolls no longer costs a reload: the page is put back (mouse
+  to a neutral spot, focus released, scroll restored) and verified against its pristine fingerprint.
+- Checks are ordered so the ones served by the same open run together (learned from the last run).
+- The result cache keys a verdict by the check's own code, not the whole tool's; script and stylesheet bodies by
+  content; `/_next/static` names normalised.
+- States: budget per template (`states.templateBudget`, alias `states.pageBudget`); `maxOpeners` 15 → 25, `maxForms`
+  3 → 5.
+
+**Never silent**
+- Every cap reports what it left out: the state walk's selections and dead buttons, `layout.moneyRoutes` (20 → 40, 0 =
+  all), A10 (25 → 40, `acceptance.a10Routes`), C2, A5, A7, the 2FA claim scan.
+
+**Measurable**
+- The summary's time block and `.babysitter/timing.json`: phases, page loads, snapshot steps, the slowest checks, the
+  slowest site-wide tests.
+
+**Not measured in this release**: the wall time of the new engine against 5.x and the parity run of
+`test/express-parity.test.mjs` (now classic vs express vs page) were not run for this release — see the PR.
+
 ## 5.10.0 — what Nastya reported across five products (2026-12-09)
 
 Tester Nastya on HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU and SHORTLIST: "the same feature is named differently on

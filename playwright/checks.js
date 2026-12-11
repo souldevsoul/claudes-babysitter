@@ -207,7 +207,11 @@ window.__uiPainted = (el) => {
   for (let n = el; n && n.nodeType === 1; n = n.parentElement) o *= Number(getComputedStyle(n).opacity);
   return o > 0.02;
 };`;
+// once per page: the page engine opens a route many times on one page, and init scripts would pile up
+const INSTALLED = new WeakSet();
 export async function install(page) {
+    if (INSTALLED.has(page)) return;
+    INSTALLED.add(page);
     await page.addInitScript(describeFn);
     // CLS observer must exist before first paint (2.13).
     await page.addInitScript(() => {

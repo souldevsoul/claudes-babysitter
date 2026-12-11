@@ -32,9 +32,17 @@ import { fileURLToPath } from "node:url";
 import { isSelected } from "../lib/route-selection.js";
 import { fastSkip } from "../lib/fast-plan.js";
 import * as X from "../lib/express-cache.js";
-import { STATE_DIR, ROOT } from "./project.js";
+import { STATE_DIR, ROOT, storageFor, authTag, viewports, loadConfig } from "./project.js";
+import { engine } from "../lib/engine.js";
+import { routeKey } from "../lib/route-selection.js";
+import * as SNAP from "./snapshots.js";
+import { because } from "../lib/skip-kinds.js";
 
-export const EXPRESS = process.env.BABYSITTER_EXPRESS === "1";
+// 6.0.0: the page engine (default) is express mode with one page test per route for EVERY suite (page.spec.js);
+// "express" is the 5.x mode (one page test per route per suite file); "classic" a fresh page per check.
+export const ENGINE = engine();
+export const PAGE_ENGINE = ENGINE === "page";
+export const EXPRESS = ENGINE !== "classic";
 import { CONTAINER_TITLE } from "../lib/express-title.js";
 export { CONTAINER_TITLE };
 const CACHE = EXPRESS && process.env.BABYSITTER_EXPRESS_CACHE !== "0";
@@ -62,6 +70,7 @@ const profile = () => {
 };
 const ruleKey = (file, title) => `${file}|${title}`;
 function phaseOf(file, rule) {
+  if (rule.synthetic) return rule.synthetic === "snapshot" ? -1 : 2.5;
   const p = profile()[ruleKey(file, rule.title)];
   if (p?.own) return 3;
   if (p && typeof p.dirty === "number") return p.dirty >= 0.5 ? 2 : 1;
@@ -175,16 +184,24 @@ const withShimsAsync = async (fn) => { test = shimTest; expect = shimExpect; try
  * The describe of one route's checks. Normal mode: test.describe (after the --changed route selection). Express: the
  * checks are collected and run by one test per project against one loaded page.
  */
+let SUITE_FILE = null; // the spec file a suite's describes belong to (page engine: page.spec.js runs them)
+let REGISTRY = null; // page engine: the groups collected while page.spec.js registers the suites
+const trimFor = (route) => () => base.beforeEach(({}, info) => { const why = fastSkip(route, info.project.name); if (why) base.skip(true, why); });
 export function describeRoute(route, title, fn) {
   if (!isSelected(route)) return;
-  // --fast: a route / project the plan leaves out is skipped with its reason (listed as by design scope)
-  const trim = () => base.beforeEach(({}, info) => { const why = fastSkip(route, info.project.name); if (why) base.skip(true, why); });
+  // --fast / the default viewport plan: a route / project the plan leaves out is skipped with its reason (by design scope)
+  const trim = trimFor(route);
   if (!EXPRESS) return base.describe(title, () => { trim(); fn(); });
   if (collecting) throw new Error("express: describeRoute inside describeRoute");
-  const group = { route, title, rules: [], node: node(null, title), file: callerFile() };
+  // page engine: the suite's spec file registers nothing per route; page.spec.js collects every suite's describes
+  // (a spec of its own — not one of playwright/suites/ — keeps the express page test of its file: never left out)
+  if (PAGE_ENGINE && !REGISTRY && /[\\/]suites[\\/][\w-]+\.js$/.test(callerFile())) return;
+  const src = callerFile();
+  const group = { route, title, rules: [], node: node(null, title), file: SUITE_FILE || src, src };
   collecting = group;
   try { withShims(fn); } finally { collecting = null; }
   if (!group.rules.length) return;
+  if (PAGE_ENGINE && REGISTRY) { REGISTRY.push(group); return; }
   base.describe(title, () => {
     trim();
     const uses = Object.assign({}, ...group.node.uses);
@@ -198,8 +215,52 @@ export function describeRoute(route, title, fn) {
   });
 }
 
-/** Wraps a spec's open(page, …): in express mode served from the shared page while it is pristine. */
-export const opener = (key, fn) => (EXPRESS ? pageOpener(key, fn) : fn);
+/**
+ * page.spec.js: every suite's per-route describes of a route become ONE page test per route × project. `suites` is
+ * [[spec file name, registerRoutes], …]; each check keeps its own spec file and describe path in the results.
+ * `extra(route)` adds checks of the page engine itself (the snapshot for the site-wide tests).
+ */
+export function registerPages(suites, { extra = null } = {}) {
+  const groups = [];
+  for (const [file, register] of suites) {
+    SUITE_FILE = file;
+    REGISTRY = [];
+    try { register(); groups.push(...REGISTRY); } finally { REGISTRY = null; SUITE_FILE = null; }
+  }
+  const byRoute = new Map();
+  for (const g of groups) { const k = routeKey(g.route); if (!byRoute.has(k)) byRoute.set(k, []); byRoute.get(k).push(g); }
+  for (const list of byRoute.values()) {
+    const route = list[0].route;
+    const title = `page ${authTag(route)}${route.path}`;
+    const merged = { route, title, rules: [], node: node(null, title), file: "page.spec.js", merged: true };
+    for (const g of [...(extra ? extra(route) : []), ...list]) for (const r of g.rules) merged.rules.push({ ...r, group: g, synthetic: r.synthetic || null, index: merged.rules.length });
+    if (process.env.BABYSITTER_PAGE_DEBUG) console.error(`[page engine] ${title}: ${merged.rules.length} checks from ${list.map((g) => `${g.file}(${g.rules.length})`).join(", ")}`);
+    base.describe(title, () => {
+      trimFor(route)();
+      // the route's role, service workers blocked (they cannot carry a request past the forms sandbox, and they do not
+      // change a first visit's render), plus whatever a suite's describe asked for
+      base.use(Object.assign({ serviceWorkers: "block" }, route.auth ? { storageState: storageFor(route.role) } : {}, ...list.flatMap((g) => g.node.uses)));
+      base(CONTAINER_TITLE, async ({ browser, request, acceptDownloads, bypassCSP, colorScheme, deviceScaleFactor, extraHTTPHeaders, geolocation, hasTouch, httpCredentials, ignoreHTTPSErrors, isMobile, javaScriptEnabled, locale, offline, permissions, proxy, storageState, timezoneId, userAgent, viewport, baseURL, serviceWorkers, contextOptions }, info) => {
+        const opts = { ...(contextOptions || {}) };
+        for (const [k, v] of Object.entries({ acceptDownloads, bypassCSP, colorScheme, deviceScaleFactor, extraHTTPHeaders, geolocation, hasTouch, httpCredentials, ignoreHTTPSErrors, isMobile, javaScriptEnabled, locale, offline, permissions, proxy, storageState, timezoneId, userAgent, viewport, baseURL, serviceWorkers })) if (v !== undefined) opts[k] = v;
+        return withShimsAsync(() => runContainer(merged, { browser, request, opts }, info));
+      });
+    });
+  }
+  return byRoute.size;
+}
+/** A group of the page engine's own checks for a route (collected like a suite's describe). */
+export function syntheticGroup(route, title, rules) {
+  const g = { route, title, rules: [], node: node(null, title), file: "page.spec.js" };
+  for (const [name, fn] of rules) g.rules.push({ title: name, fn, details: null, node: g.node, titles: [name], index: g.rules.length, synthetic: name.startsWith("snapshot (interactive") ? "late" : "snapshot" });
+  return g;
+}
+
+/**
+ * Wraps a spec's open(page, …): in express mode served from the shared page while it is pristine. `sigOf(...args)`
+ * names what makes two opens the same page (default: every argument).
+ */
+export const opener = (key, fn, sigOf = null) => (EXPRESS ? pageOpener(key, fn, sigOf) : fn);
 /** Wraps an open function that makes its own context (run.spec openIn(browser, …) → { ctx, page, … }). */
 export const contextOpener = (key, fn) => (EXPRESS ? ctxOpener(key, fn) : fn);
 
@@ -213,6 +274,12 @@ const READ = {
   input: [],
 };
 for (const k of Object.keys(READ)) READ[k] = new Set(READ[k]);
+// 6.0.0: what a check can do to a page that can be undone and verified: a hover, a mouse move, a focus / blur, a scroll
+// into view. The page stays shared when, after the check, the mouse is moved to a neutral spot (nothing interactive
+// under it), focus is released, the scroll put back, transitions finished, and the fingerprint equals the pristine
+// one; otherwise the next check gets a fresh load as before. Clicks, typing and keys are never undone this way (the
+// keyboard also changes how the browser draws focus from then on).
+const REVERSIBLE = { page: new Set(["hover", "focus"]), locator: new Set(["hover", "focus", "blur", "scrollIntoViewIfNeeded"]), handle: new Set(["hover", "focus", "scrollIntoViewIfNeeded"]), frame: new Set(["hover", "focus"]), input: new Set(["move"]) };
 const LISTEN = new Set(["on", "once", "addListener", "prependListener"]);
 const UNLISTEN = new Set(["off", "removeListener", "removeAllListeners"]);
 const TARGET = new WeakMap(); // proxy → real object
@@ -236,6 +303,7 @@ class Shared {
     this.group = group;
     this.slot = null; // { ctx, page, kind: "blank"|"page"|"context", sig, ret, dirty, fp, renderHash, bodies }
     this.loads = 0;
+    this.loadMs = 0;
     this.resets = [];
     this.pagePx = this.dynamicProxy(() => this.slot?.page, "page");
     this.ctxPx = this.dynamicProxy(() => this.slot?.ctx, "context");
@@ -329,8 +397,10 @@ class Shared {
     if (kind === "context" && p === "close") return async () => { if (self.slot?.kind !== "context") self.markDirty("context closed"); };
     if (kind === "page" && p === "close") return async () => { self.markDirty("page closed"); };
     const read = READ[kind]?.has(p);
+    const undoable = !read && REVERSIBLE[kind]?.has(p);
     return (...args) => {
-      if (!read && !(c && c.inOpener)) { self.markDirty(`${kind}.${String(p)}`); if (c) c.flags.acted = `${kind}.${String(p)}`; }
+      if (undoable && !(c && c.inOpener)) { if (self.slot) self.slot.touched = `${kind}.${String(p)}`; if (c) c.flags.hovered = true; }
+      else if (!read && !(c && c.inOpener)) { self.markDirty(`${kind}.${String(p)}`); if (c) c.flags.acted = `${kind}.${String(p)}`; }
       const out = real[p](...args.map((a) => self.unwrapArg(a)));
       return self.wrapOut(out);
     };
@@ -403,6 +473,18 @@ class Shared {
     // pristine, so the next check gets a fresh one
     if (!s.fp) { s.dirty = "no pristine print"; return; }
     await s.page.evaluate(STAMP_RESTORE).catch(() => { });
+    if (s.touched) {
+      const why = s.touched;
+      s.touched = null;
+      const spot = await s.page.evaluate(NEUTRAL_SPOT).catch(() => null);
+      if (!spot) { s.dirty = `${why} (no neutral spot to move the mouse to)`; return; }
+      await s.page.mouse.move(spot.x, spot.y).catch(() => { });
+      const hovered = await s.page.evaluate(HOVER_INTERACTIVE).catch(() => "?");
+      if (hovered) { s.dirty = `${why} (hover left on ${hovered})`; return; }
+      await s.page.evaluate(() => { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); }).catch(() => { });
+      await s.page.evaluate(SCROLL_RESTORE).catch(() => { });
+      await s.page.evaluate(() => new Promise((res) => { const t0 = performance.now(); const fin = () => document.getAnimations().some((a) => { const t = a.effect?.getComputedTiming?.(); return a.playState === "running" && t && Number.isFinite(t.endTime); }); const tick = () => (fin() && performance.now() - t0 < 1500 ? requestAnimationFrame(tick) : res()); requestAnimationFrame(tick); })).catch(() => { });
+    }
     let now = await this.fingerprint();
     if (now.scroll !== s.fp.scroll && now.dom === s.fp.dom) {
       // scrolled and left there: scroll back the way revealLazy left the page, then look again
@@ -422,7 +504,8 @@ function watchBodies(ctx, into) {
   ctx.on("response", (res) => {
     if (!into.collecting) return;
     const t = res.request().resourceType();
-    if (t === "script" || t === "stylesheet") into.bodies.push(res.body().then((b) => `${t} ${res.url()} ${X.sha(b)}`, () => `${t} ${res.url()} unreadable`));
+    // by content, not by URL: a chunk renamed by the dev server (or a new build id) with the same bytes is the same render
+    if (t === "script" || t === "stylesheet") into.bodies.push(res.body().then((b) => `${t} ${X.sha(b)}`, () => `${t} ${res.url().replace(/\/_next\/static\/.*$/, "/_next/static/#")} unreadable`));
   });
 }
 
@@ -448,6 +531,22 @@ function STAMP_RESTORE() {
   };
   walk(document);
   for (const [el, n, v] of window.__bsxBaseline || []) if (el.getAttribute(n) !== v) el.setAttribute(n, v);
+}
+// a point of the viewport where nothing a person could point at is under the mouse (page background, a plain section)
+function NEUTRAL_SPOT() {
+  const W = innerWidth, H = innerHeight;
+  const bad = (e) => !!e.closest('a, button, input, select, textarea, label, summary, details, [role], [tabindex], [onclick], [contenteditable=""], [contenteditable=true], iframe, video, img, svg') || getComputedStyle(e).cursor === "pointer";
+  for (const [x, y] of [[W - 3, H - 3], [3, H - 3], [W - 3, Math.round(H / 2)], [3, Math.round(H / 2)], [Math.round(W / 2), H - 3], [W - 3, 3]]) {
+    const stack = document.elementsFromPoint(x, y);
+    if (stack.length && !stack.some(bad)) return { x, y };
+  }
+  return null;
+}
+// after the mouse moved there: anything interactive still hovered (a sticky :hover the page keeps)?
+function HOVER_INTERACTIVE() {
+  const h = Array.from(document.querySelectorAll(":hover"));
+  const e = h.find((x) => x.closest('a, button, input, select, textarea, label, summary, [role], [tabindex]') || getComputedStyle(x).cursor === "pointer");
+  return e ? e.tagName.toLowerCase() : "";
 }
 function SCROLL_RESTORE() {
   window.scrollTo({ top: 0, left: 0, behavior: "instant" });
@@ -502,7 +601,7 @@ function RENDER_HASH() {
       if (n.nodeType !== 1) continue;
       const tag = n.tagName;
       out.push(`<${tag}`);
-      for (const a of n.attributes) if (!/^data-(bs|bsf|ui)(-|$)|^nonce$/.test(a.name)) out.push(` ${a.name}=${a.value.replace(ID, "#id")}`);
+      for (const a of n.attributes) if (!/^data-(bs|bsf|ui)(-|$)|^nonce$/.test(a.name)) out.push(` ${a.name}=${a.value.replace(ID, "#id").replace(/\/_next\/static\/[^"' ,)]+/g, "/_next/static/#")}`);
       if (tag === "IMG") out.push(` [${n.naturalWidth}x${n.naturalHeight} ${n.currentSrc}]`);
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") out.push(` [${n.value}|${n.checked}]`);
       if (tag === "SCRIPT" && !n.src && (/self\.__next_f|__NEXT_DATA__|application\/(ld\+)?json/.test(n.textContent.slice(0, 200) + n.type) || n.id === "__NEXT_DATA__")) { out.push(">"); continue; }
@@ -525,7 +624,7 @@ void ATTR;
 
 /* ───────── openers ───────── */
 const argSig = (args) => { try { return JSON.stringify(args); } catch { return String(Math.random()); } };
-function pageOpener(key, fn) {
+function pageOpener(key, fn, sigOf) {
   return async function expressOpen(page, ...args) {
     const c = cur();
     const S = c?.S;
@@ -539,7 +638,7 @@ function pageOpener(key, fn) {
       try { return await fn(S.slot.page, ...args); } finally { c.inOpener = false; }
     }
     c.opened = true;
-    const sig = `${key}|${argSig(args)}|${JSON.stringify(S.options(c.rule))}`;
+    const sig = `${key}|${argSig(sigOf ? sigOf(...args) : args)}|${JSON.stringify(S.options(c.rule))}`;
     const s = S.slot;
     if (s && s.kind === "page" && s.sig === sig && !s.dirty) c.served = "shared";
     else {
@@ -548,7 +647,8 @@ function pageOpener(key, fn) {
       slot.kind = "page";
       slot.sig = sig;
       c.inOpener = true;
-      try { slot.ret = await fn(slot.page, ...args); } finally { c.inOpener = false; }
+      const t0 = Date.now();
+      try { slot.ret = await fn(slot.page, ...args); } finally { c.inOpener = false; S.loadMs += Date.now() - t0; }
       S.loads++;
       await S.baseline();
       c.served = "loaded";
@@ -583,12 +683,14 @@ function ctxOpener(key, fn) {
       const pending = { bodies: [], collecting: true };
       const loader = new Proxy(S.browser, { get: (t, p) => (p === "newContext" ? async (...a) => { const ctx = await t.newContext(...a); if (CACHE) watchBodies(ctx, pending); return ctx; } : typeof t[p] === "function" ? t[p].bind(t) : t[p]) });
       let v;
+      const slot0 = Date.now();
       try { v = await fn(loader, ...args); } finally { c.inOpener = false; }
       const slot = { ctx: v.ctx, page: v.page, kind: "context", sig, dirty: false, bodies: pending.bodies, collecting: true, value: v, opts: "", bodiesWatched: true };
       pending.collecting = true;
       S.watch(slot);
       S.slot = slot;
       S.loads++;
+      S.loadMs += Date.now() - slot0;
       await S.baseline();
       pending.collecting = false;
       c.served = c.served || "loaded";
@@ -603,15 +705,58 @@ function ctxOpener(key, fn) {
 
 /* ───────── the cache ───────── */
 let KEY_PARTS;
-const keyParts = () => (KEY_PARTS ??= [X.toolVersion(), X.codeHash(), X.configHash(STATE_DIR, process.env.BABYSITTER_CONFIG || resolve(ROOT, "babysitter.config.json"))].join("|"));
+// 6.0.0: the tool's version and the config, not a hash of the whole tool: each check's own code is in its key
+// (X.ruleCodeHash — its body, its spec's helpers, the modules it calls), so a fix to one check keeps the others' verdicts
+const keyParts = () => (KEY_PARTS ??= [X.toolVersion(), X.configHash(STATE_DIR, process.env.BABYSITTER_CONFIG || resolve(ROOT, "babysitter.config.json"))].join("|"));
 async function cacheCheck(c) {
-  if (!CACHE || !c.S.slot?.renderHash || c.opens > 1 || c.own) return;
-  const hash = X.sha(`${keyParts()}|${c.containerId}|${c.S.slot.sig}|${c.S.slot.renderHash}`);
+  if (!CACHE || c.rule.synthetic || !c.S.slot?.renderHash || c.opens > 1 || c.own) return;
+  const code = X.ruleCodeHash(c.rule.fn, c.rule.group?.src || c.S.group.src || c.S.group.file);
+  const hash = X.sha(`${keyParts()}|${code}|${c.containerId}|${c.S.slot.sig}|${c.S.slot.renderHash}`);
   c.hash = hash;
   if (UNCACHEABLE.some((r) => r.test(c.rule.title)) || c.noCacheReuse) return;
   const hit = X.lookup(c.entry, c.rule.title, hash);
   if (hit) { c.cached = hit; throw new CachedSignal(hit); }
 }
+
+/* ───────── page engine: what a page test does not repeat ───────── */
+// Width-independent checks (they read markup, text or a setting, not a layout): once per route, at the run's widest
+// viewport; the other viewports list them as by-design scope. Interactive ones among them were the most expensive to
+// repeat (each act costs a reload at every width).
+const WIDTH_FREE = [/^1\.12 no emoji/, /^1\.1 no native/, /^6\.13 /, /^3\.3 exactly one h1/, /^3\.5 active nav item has aria-current/, /^4\.8 /, /^6\.12 animate-in/, /^3\.8 page loads scrolled to top/, /^6\.9 underline only/, /^1\.9 keyboard focus/, /^1\.18 colours come from the theme/, /^1\.19 native parts/, /^D3 /, /^N4 /, /^F0 /, /^P3 /, /^B1 /, /^B2–B4 /, /^ST1\/ST2/, /^4\.3 lists longer/, /^money: amounts formatted/];
+// Checks of the shell alone (header, footer, menus, cookie banner): once per distinct shell × viewport × role.
+const SHELL = [/^3\.7 header links are in the footer/, /^1\.11 header, footer, auth and mobile-menu logos/, /^1\.11 logo link hugs/, /^2\.5 header nav items do not wrap/, /^3\.5 the open mobile menu/, /^1\.20 the header's word controls/, /^4\.6 cookie banner does not cover/, /^4\.6 cookie settings replace/, /^N12 the burger/, /^2\.10 one menu on a phone/, /^N1 sticky header/];
+// The state walk and the interaction checks: once per interaction print (shell + the page's own controls) × viewport
+// × role — two routes with the same print open the same menus, dialogs and forms.
+const PRINT = [/^states/, /^1\.2\/5\.2 dropdowns/, /^6\.12 dropdowns, menus/, /^3\.8 in-app links/];
+const ENG = (() => { try { return loadConfig().engine || {}; } catch { return {}; } })();
+let WIDEST;
+const widest = () => (WIDEST ??= (() => { try { const v = viewports(loadConfig()); return v.slice().sort((a, b) => b.width - a.width)[0]?.name || null; } catch { return null; } })());
+const ruleId = (title) => String(title).split(" ")[0];
+/** Why this check does not run on this page test (a by-design scope skip), or null. */
+function gate(rule, real, shared) {
+  if (!PAGE_ENGINE || rule.synthetic || !shared.merged) return null;
+  const project = real.project.name;
+  const title = rule.title;
+  if (process.env.BABYSITTER_FULL_MATRIX !== "1" && ENG.widthOnce !== false && WIDTH_FREE.some((r) => r.test(title))) {
+    const w = widest();
+    if (w && project !== w && !project.startsWith(`${w}-`)) return because("scope", ruleId(title), `width-independent: checked once per route, at ${w} (--full-matrix runs it at every width)`);
+  }
+  if (ENG.dedupe === false || !shared.fp) return null;
+  const route = shared.route;
+  const who = route.auth ? `[${route.role || "user"}]` : "signed out";
+  const file = rule.group?.file || "";
+  if (SHELL.some((r) => r.test(title)) && shared.fp.shell) {
+    const cl = SNAP.claim(project, `shell|${shared.fp.shell}|${who}|${file}|${title}`, route.path);
+    if (!cl.mine) return because("scope", ruleId(title), `the same header / footer / menu as ${cl.owner} (${who}) at this width: checked there, once per shell`);
+  }
+  if (PRINT.some((r) => r.test(title)) && shared.fp.print) {
+    const cl = SNAP.claim(project, `print|${shared.fp.print}|${who}|${file}|${title}`, route.path);
+    if (!cl.mine) return because("scope", ruleId(title), `the same controls as ${cl.owner} (${who}): its menus, dialogs and forms were walked there, once per page template`);
+  }
+  return null;
+}
+/** The page test a check runs in (page engine): its route, fingerprints and snapshot. */
+export const containerState = () => cur()?.shared || null;
 
 /* ───────── the page container ───────── */
 // the message Playwright reports for an error thrown in a test (filterStackTrace: name + message; inspect otherwise)
@@ -619,15 +764,24 @@ const msgOf = (e) => (e instanceof Error ? `${e.name ? `${e.name}: ` : ""}${e.me
 const loadJson = (f, d) => { try { return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : d; } catch { return d; } };
 
 function selectRules(group, info, containerId) {
-  const grepTitle = (rule) => ["", info.project.name, ...info.titlePath.slice(0, -1), ...rule.titles.slice(0)].join(" ");
+  // a check's own title path: in a page test of the page engine, its spec file and describe (as in its own test)
+  const own = (rule) => (rule.group && group.merged ? [rule.group.file, rule.group.title] : info.titlePath.slice(0, -1));
+  const grepTitle = (rule) => ["", info.project.name, ...own(rule), ...rule.titles.slice(0)].join(" ");
   const re = (s) => { if (!s) return null; const m = s.match(/^\/(.*)\/([gi]*)$/); return m ? new RegExp(m[1], m[2]) : new RegExp(s, "gi"); };
   const g = re(process.env.BABYSITTER_EXPRESS_GREP), gi = re(process.env.BABYSITTER_EXPRESS_GREP_INVERT);
   const test = (r, s) => { r.lastIndex = 0; return r.test(s); };
-  let rules = group.rules.filter((r) => (!g || test(g, grepTitle(r))) && (!gi || !test(gi, grepTitle(r))));
+  let rules = group.rules.filter((r) => r.synthetic || ((!g || test(g, grepTitle(r))) && (!gi || !test(gi, grepTitle(r)))));
+  // 6.1.0: a project that runs some rules only (webkit-390: R1) names them in its metadata; no snapshots there
+  const pf = info.project.metadata?.rules ? new RegExp(info.project.metadata.rules) : null;
+  if (pf) rules = rules.filter((r) => !r.synthetic && pf.test(r.title));
   const only = process.env.BABYSITTER_EXPRESS_ONLY ? loadJson(process.env.BABYSITTER_EXPRESS_ONLY, null) : null;
-  if (only && only[containerId]) rules = rules.filter((r) => only[containerId].includes(r.title));
-  const file = info.titlePath[0];
-  return rules.map((r) => ({ ...r, phase: phaseOf(file, r) })).sort((a, b) => a.phase - b.phase || a.index - b.index);
+  const fileOf = (r) => (r.group && group.merged ? r.group.file : info.titlePath[0]);
+  // --last-failed: "<spec file>|<title>" (6.0.0) or a bare title (5.x express-failed.json)
+  if (only) rules = rules.filter((r) => !r.synthetic && (only[containerId] || []).some((t) => t === r.title || t === `${fileOf(r)}|${r.title}`));
+  // read-only first; within a phase the checks served by the same open together (the last run's observation), so a
+  // check that needs another open (a language, a kept arrival modal) does not split a run of shared ones
+  const sigRank = (r) => profile()[ruleKey(fileOf(r), r.title)]?.sig || "";
+  return rules.map((r) => ({ ...r, phase: phaseOf(fileOf(r), r) })).sort((a, b) => a.phase - b.phase || (a.phase >= 1 && a.phase < 3 ? sigRank(a).localeCompare(sigRank(b)) : 0) || a.index - b.index);
 }
 
 function makeInfo(c, real) {
@@ -654,7 +808,7 @@ function makeInfo(c, real) {
 
 async function runRule(S, group, rule, real, base0, shared, own) {
   const rec = { titles: rule.titles, title: rule.title, status: "passed", errors: [], softErrors: [], annotations: [], attachments: [], timeout: base0.timeout, start: Date.now() };
-  const c = { rule, rec, S, flags: {}, listeners: [], contexts: [], opened: false, opens: 0, own, served: null, finalized: false, inOpener: false, containerId: shared.containerId, entry: shared.entry, noCacheReuse: own };
+  const c = { rule, rec, S, flags: {}, listeners: [], contexts: [], opened: false, opens: 0, own, served: null, finalized: false, inOpener: false, containerId: shared.containerId, entry: shared.entry, noCacheReuse: own, shared };
   c.info = makeInfo(c, real);
   if (own) await S.fresh(rule, "own page");
   const fixtures = new Proxy({ page: S.pagePx, browser: S.browserPx, context: S.ctxPx }, {
@@ -666,6 +820,8 @@ async function runRule(S, group, rule, real, base0, shared, own) {
   });
   const run = als.run(c, async () => {
     for (const n of chain(rule.node)) for (const s of n.skips) if (s.cond) throw new SkipSignal(s.description);
+    const gated = gate(rule, real, shared);
+    if (gated) throw new SkipSignal(gated);
     for (const n of chain(rule.node)) for (const h of n.hooks) await h(fixtures, c.info);
     try { await rule.fn(fixtures, c.info); }
     finally { for (const n of chain(rule.node).reverse()) for (const h of n.after) await h(fixtures, c.info); }
@@ -710,6 +866,8 @@ async function runRule(S, group, rule, real, base0, shared, own) {
   }
   delete rec.softErrors;
   rec.served = own ? "own page" : c.served || (c.opened ? "own context" : "no page");
+  rec.sig = S.slot?.sig ? String(S.slot.sig).split("|").slice(0, 2).join("|") : null;
+  if (rule.group && shared.merged) { rec.file = rule.group.file; rec.prefix = [rule.group.file, rule.group.title]; }
   rec.dirty = !!(S.slot?.dirty) && rec.served !== "no page";
   rec.retry = c.retry || null;
   rec.flags = c.flags;
@@ -725,8 +883,9 @@ async function runContainer(group, fx, info) {
   const rules = selectRules(group, info, containerId);
   if (!rules.length) base.skip(true, "scope: *: express: no check of this page matches the filter (-g / --last-failed)");
   const S = new Shared(fx.browser, info, group, fx.opts);
-  const shared = { containerId, entry: CACHE ? X.readEntry(STATE_DIR, containerId) : null };
+  const shared = { containerId, entry: CACHE ? X.readEntry(STATE_DIR, containerId) : null, merged: !!group.merged, route: group.route, fp: null };
   const out = [];
+  const synth = [];
   await S.fresh(null, null);
   try {
     for (const rule of rules) {
@@ -739,12 +898,14 @@ async function runContainer(group, fx, info) {
         rec.annotations.push({ type: "express", description: `ran on its own fresh page: it needs one (${why})` });
       }
       if (DEBUG) console.log(`[express] ${rule.title.slice(0, 60)} → ${rec.status} (${rec.served}${rec.cached ? ", cached" : ""}${rec.dirty ? `, left dirty: ${S.slot?.dirty}` : ""}) ${rec.ms}ms`);
+      // the page engine's own steps (the snapshot for the site-wide tests) are timed, not reported as checks
+      if (rule.synthetic) { synth.push({ title: rule.title, ms: rec.ms, status: rec.status, error: rec.errors?.[0]?.message || null }); continue; }
       out.push(rec);
     }
   } finally {
     await S.closeSlot();
   }
-  const stats = { loads: S.loads, resets: S.resets, rules: out.length, cached: out.filter((r) => r.cached).length, own: out.filter((r) => r.served === "own page").length, ms: Date.now() - started };
+  const stats = { loads: S.loads, loadMs: S.loadMs, resets: S.resets, rules: out.length, cached: out.filter((r) => r.cached).length, own: out.filter((r) => r.served === "own page").length, ms: Date.now() - started, steps: synth };
   const payload = { version: 1, containerId, file: relative(info.project.testDir, group.file), route: group.route, stats, rules: out.map(({ start, ...r }) => r) };
   await info.attach("express-results.json", { body: Buffer.from(JSON.stringify(payload)), contentType: "application/json" });
   if (CACHE) { try { X.writeEntry(STATE_DIR, containerId, out); } catch { } }

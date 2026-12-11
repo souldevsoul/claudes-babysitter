@@ -8,6 +8,7 @@ import { availableParallelism, totalmem } from "node:os";
 import { resolve } from "node:path";
 import { loadConfig, ROOT, viewports } from "./project.js";
 import { classifySpecs, testMatchFor } from "../lib/product-specs.js";
+import { engine, SETUP_SUFFIX, SITE_SUFFIX } from "../lib/engine.js";
 const cfg = loadConfig();
 const schemes = cfg.colorSchemes?.length ? cfg.colorSchemes : ["light"];
 // the product's own journeys (e2e/*.spec.ts, scaffolded by `babysitter init`) run in the same pass
@@ -25,6 +26,47 @@ const hasProductE2E = productSpecs.ours.length > 0;
 // 5.8.1: one per 2.5 GB (up to 8) gave a 17 GB Mac six Chromes at ~700 MB each (DPR 2, 1440 wide) on top of the
 // editors, dev servers and agents the machine already ran — swap reached 15 GB and the disk filled.
 const workers = Number(process.env.WORKERS || Math.max(1, Math.min(4, availableParallelism() - 2, Math.floor(totalmem() / 4e9))));
+// 6.0.0: the page engine (default) — per viewport three projects: "<vp> · setup" (a fresh snapshot store), "<vp>" (the
+// page tests, page.spec.js: every suite's checks of a route on one load) and "<vp> · site-wide" (the rest of every
+// spec, run as the setup's teardown: after every page test of the viewport, reading what they collected). The classic
+// and express engines keep one project per viewport over every *.spec.js (page.spec.js left out).
+const ENGINE = engine();
+// DPR: 1 in the page engine (a 1440-wide page at DPR 2 is four times the pixels for every check that does not look at
+// pixels); 6.10 raster sharpness opens its own DPR 2 page. babysitter.config.json → deviceScaleFactor overrides.
+const DPR = Number(process.env.BABYSITTER_DPR || cfg.deviceScaleFactor || (ENGINE === "page" ? 1 : 2));
+const vpUse = (v, scheme) => ({ viewport: { width: v.width, height: v.height }, deviceScaleFactor: DPR, isMobile: v.width < 768, hasTouch: v.width < 768, colorScheme: scheme });
+// A teardown project runs in full whatever the command line filters (Playwright: "setup and teardown always run in
+// full"), so `babysitter e2e` passes its filters for the site-wide tests here: BABYSITTER_SITE_FILES (spec names, or
+// "none"), BABYSITTER_SITE_GREP / BABYSITTER_SITE_GREP_INVERT (-g / -gv, or the failed tests of --last-failed).
+const reOf = (v) => { if (!v) return undefined; const m = v.match(/^\/(.*)\/([a-z]*)$/); return m ? new RegExp(m[1], m[2]) : new RegExp(v); };
+const SITE_FILES = process.env.BABYSITTER_SITE_FILES;
+const siteMatch = !SITE_FILES ? /\.spec\.js$/ : SITE_FILES === "none" ? /^\0$/ : new RegExp(`(^|[\\/])(${SITE_FILES.split(",").map((f) => f.trim().replace(/\.spec(\.js)?$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\.spec\\.js$`);
+const siteGrep = { ...(process.env.BABYSITTER_SITE_GREP ? { grep: reOf(process.env.BABYSITTER_SITE_GREP) } : {}), ...(process.env.BABYSITTER_SITE_GREP_INVERT ? { grepInvert: reOf(process.env.BABYSITTER_SITE_GREP_INVERT) } : {}) };
+const toolProjects = schemes.flatMap((scheme) => viewports(cfg).flatMap((v) => {
+    const name = schemes.length > 1 ? `${v.name}-${scheme}` : v.name;
+    const use = vpUse(v, scheme);
+    if (ENGINE !== "page")
+        return [{ name, use, testIgnore: [/page\.spec\.js$/, /snapshots\.setup\.js$/] }];
+    return [
+        { name: `${name}${SETUP_SUFFIX}`, use, testMatch: /snapshots\.setup\.js$/, teardown: `${name}${SITE_SUFFIX}` },
+        { name, use, testMatch: /page\.spec\.js$/, dependencies: [`${name}${SETUP_SUFFIX}`] },
+        { name: `${name}${SITE_SUFFIX}`, use, testMatch: siteMatch, testIgnore: /page\.spec\.js$/, ...siteGrep },
+    ];
+}));
+// 6.1.0: R1 (scroll after a navigation) in WebKit too — one offset was seen in Safari only. One extra project at a
+// phone width that runs R1 alone; on by default in CI, opt-in locally (BABYSITTER_WEBKIT=1 or invariants.webkit: true;
+// invariants.webkit: false / BABYSITTER_WEBKIT=0 turns it off). Needs `npx playwright install webkit`.
+const WEBKIT = process.env.BABYSITTER_WEBKIT === "1" || (process.env.BABYSITTER_WEBKIT !== "0" && cfg.invariants?.webkit !== false && (cfg.invariants?.webkit === true || !!process.env.CI));
+export const WEBKIT_PROJECT = "webkit-390";
+const webkitProjects = !WEBKIT || process.env.BABYSITTER_ONLY && process.env.BABYSITTER_ONLY !== "ui" ? [] : [{
+    name: WEBKIT_PROJECT,
+    use: { ...vpUse({ width: 390, height: 844 }, "light"), browserName: "webkit", channel: undefined, isMobile: true },
+    testMatch: ENGINE === "page" ? /page\.spec\.js$/ : /invariants\.spec\.js$/,
+    // the page engine reads the rule filter from the project's metadata (playwright/express.js selectRules); the
+    // classic / express engines filter by title
+    metadata: { rules: "^R1 " },
+    ...(ENGINE === "page" ? {} : { grep: /\bR1 / }),
+}];
 export default defineConfig({
     testDir: ".",
     // a page checked in several states / languages takes longer; the state and locale tests set their own budgets
@@ -39,13 +81,11 @@ export default defineConfig({
         channel: process.env.PW_CHANNEL || "chrome",
         // express: a screenshot of whatever page the last check of a page test left open says nothing about the check
         // that failed (playwright/express.js)
-        screenshot: process.env.BABYSITTER_EXPRESS === "1" ? "off" : "only-on-failure",
+        screenshot: ENGINE !== "classic" ? "off" : "only-on-failure",
     },
     projects: [
-        ...schemes.flatMap((scheme) => viewports(cfg).map((v) => ({
-            name: schemes.length > 1 ? `${v.name}-${scheme}` : v.name,
-            use: { viewport: { width: v.width, height: v.height }, deviceScaleFactor: 2, isMobile: v.width < 768, hasTouch: v.width < 768, colorScheme: scheme },
-        }))),
+        ...toolProjects,
+        ...webkitProjects,
         ...(hasProductE2E ? [{ name: "product", testDir: productE2E, testMatch: testMatchFor(productSpecs.ours), use: { viewport: { width: 1440, height: 900 } } }] : []),
     ],
 });

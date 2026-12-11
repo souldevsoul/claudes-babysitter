@@ -602,7 +602,7 @@ function lowContrast(f, msgs, kind) {
  *        within 2 s (toast, inline message, aria-live, a new page). Sign-in/up and Server-Action forms are not
  *        faked as successful: their real answer cannot be imitated.
  */
-export async function submitOutcomes(page, { failStatus = 500 } = {}) {
+export async function submitOutcomes(page, { failStatus = 500, clearPasswords = false } = {}) {
   const out = [], na = [];
   const url = page.url();
   const forms = (await describeForms(page)).filter((f) => !skipForm(f) && !f.payment && !f.destructive);
@@ -654,7 +654,11 @@ export async function submitOutcomes(page, { failStatus = 500 } = {}) {
         if (lost.length) out.push({ id: "FM3", what: `${formName(f)}: after a failed submit ${lost.map((x) => `"${x.label || x.role}"`).join(", ")} ${lost.length > 1 ? "are" : "is"} emptied — keep what the user typed when the request fails${action ? " (Server Action: return the error as data instead of throwing, keep the form mounted)" : ""} [FM3, form-reset-on-error]`, where: f.where, selector: f.selector });
         if (o && o.success.length) out.push({ id: "FM4", what: `${formName(f)} shows "${o.success[0]}" although the request failed (${failStatus}) — show success only after the server confirms [FM4, submit-feedback]`, where: f.where, selector: f.selector });
         else if (o && !o.errors.length && !o.invalid && !o.lines.length) out.push({ id: "FM3", what: `${formName(f)}: the request failed (${failStatus}) and the page says nothing — show an error next to the form and keep the values [FM3/FM4, submit-feedback]`, where: f.where, selector: f.selector });
-        if (f.kind === "signin") {
+        // 6.1.0: forms.clearPasswordsOnError — the product empties every password field after any failed submit
+        // (change password, sign-up, delete account), not only on sign-in
+        const kept = clearPasswords ? f.fields.filter((x) => x.role === "password" && now[x.id]) : [];
+        if (kept.length) out.push({ id: "FM3", what: `${formName(f)}: after a failed submit ${kept.length} password field(s) still hold what was typed — forms.clearPasswordsOnError: empty them, keep the other fields [FM3]`, where: kept[0].where, selector: kept[0].selector });
+        else if (f.kind === "signin") {
           const pw = f.fields.find((x) => x.role === "password");
           if (pw && now[pw.id]) out.push({ id: "FM3", soft: true, what: `${formName(f)}: after a failed sign-in the password is still filled — clear the password, keep the email [FM3, playfix/orbit/praxis]`, where: pw.where, selector: pw.selector });
         }
@@ -843,6 +847,10 @@ export const creditsUpFront = async (page) => (await lib(page), page.evaluate(()
     if (price <= balance) continue;
     const off = b.disabled || b.getAttribute("aria-disabled") === "true";
     const reason = /insufficient|not enough|top ?up|add credits|buy (more )?credits|need \d|low balance|недостаточно/i.test(text(box || b) + " " + (b.getAttribute("title") || "") + " " + (b.getAttribute("aria-describedby") ? (document.getElementById(b.getAttribute("aria-describedby"))?.textContent || "") : ""));
+    // 6.1.0 (R9): a note that says the balance is short offers the way out — a Top up link or button next to it
+    const scopeEl = (box || b).parentElement || box || b;
+    const topUp = Array.from(scopeEl.querySelectorAll("a[href], button, [role=button]")).some((x) => x !== b && B.vis(x) && /top ?up|add credits|buy (more )?credits|recharge|пополн/i.test(text(x) + " " + (x.getAttribute("href") || "")));
+    if (reason && !topUp) out.push({ id: "FM6", what: `"${label.slice(0, 40)}" costs ${price} credits, the balance is ${balance}: the page says so, but offers no Top up link next to it [FM6, R9]`, where: B.where(b), selector: B.selector(b) });
     if (!reason) out.push({ id: "FM6", what: `"${label.slice(0, 40)}" costs ${price} credits, the balance is ${balance}, and nothing says so before the click${off ? " (the button is disabled without a reason)" : ""} — show "Not enough credits (need ${price}, you have ${balance}) · Top up" next to it and disable the action [FM6, late-insufficient-credits-warning]`, where: B.where(b), selector: B.selector(b) });
   }
   return out;
