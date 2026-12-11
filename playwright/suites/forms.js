@@ -81,7 +81,7 @@ export function registerRoutes() {
                 test.skip(!on("FM3"), why("FM3"));
                 test.setTimeout(240_000);
                 await open(page, r);
-                report(await fm.submitOutcomes(page), "FM3/FM4");
+                report(await fm.submitOutcomes(page, { clearPasswords: !!F.clearPasswordsOnError }), "FM3/FM4");
             });
             test("FM14/FM15 a phone field takes a real number and comes after Country; a file field says what it takes [phone-input, file-input]", async ({ page }) => {
                 test.skip(!on("FM14") && !on("FM15"), why("FM14"));

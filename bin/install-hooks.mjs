@@ -17,7 +17,7 @@ import { join, resolve, isAbsolute, relative, sep, dirname } from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { huskyScriptsDir, appendHookBlock } from "../lib/wiring.js";
-import { MARK, AFTER_MARK, gateDirs, preCommitBody, afterBody, huskyBlocks, upgradeHookBlock, runsOurGate } from "../lib/hook-text.js";
+import { MARK, AFTER_MARK, gateDirs, preCommitBody, afterBody, huskyBlocks, upgradeHookBlock, runsOurGate, PUSH_MARK, prePushBody } from "../lib/hook-text.js";
 
 const TOOL = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -93,6 +93,18 @@ try {
     writeFileSync(file, after);
     chmodSync(file, 0o755);
     say(`installed ${file}`);
+  }
+  // 6.1.0: before a push — the gate's browser checks on the changed routes and the freshness of the runtime results
+  {
+    const file = join(hooksDir, "pre-push");
+    const body = prePushBody(dirs);
+    const cur = existsSync(file) ? readFileSync(file, "utf8") : "";
+    if (cur !== body) {
+      if (cur && !cur.includes(PUSH_MARK)) {
+        if (custom) { if (!/hook-pre-push\.mjs/.test(cur)) warn(`${file} belongs to another tool — add: node node_modules/claudes-babysitter/bin/hook-pre-push.mjs || exit 1`); }
+        else { renameSync(file, join(hooksDir, "pre-push.local")); writeFileSync(file, body); chmodSync(file, 0o755); say(`installed ${file} (the existing one kept as pre-push.local)`); }
+      } else { writeFileSync(file, body); chmodSync(file, 0o755); say(`installed ${file}`); }
+    }
   }
 } catch (e) {
   warn(`not installed (${e.message.split("\n")[0]}); commits are still checked in CI`);

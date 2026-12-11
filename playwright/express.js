@@ -771,6 +771,9 @@ function selectRules(group, info, containerId) {
   const g = re(process.env.BABYSITTER_EXPRESS_GREP), gi = re(process.env.BABYSITTER_EXPRESS_GREP_INVERT);
   const test = (r, s) => { r.lastIndex = 0; return r.test(s); };
   let rules = group.rules.filter((r) => r.synthetic || ((!g || test(g, grepTitle(r))) && (!gi || !test(gi, grepTitle(r)))));
+  // 6.1.0: a project that runs some rules only (webkit-390: R1) names them in its metadata; no snapshots there
+  const pf = info.project.metadata?.rules ? new RegExp(info.project.metadata.rules) : null;
+  if (pf) rules = rules.filter((r) => !r.synthetic && pf.test(r.title));
   const only = process.env.BABYSITTER_EXPRESS_ONLY ? loadJson(process.env.BABYSITTER_EXPRESS_ONLY, null) : null;
   const fileOf = (r) => (r.group && group.merged ? r.group.file : info.titlePath[0]);
   // --last-failed: "<spec file>|<title>" (6.0.0) or a bare title (5.x express-failed.json)

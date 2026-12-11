@@ -99,7 +99,11 @@ export function registerRoutes() {
             test("1.1 no native select/date/file/checkbox/radio [P01 P03 P50]", async ({ page }) => { await open(page, r); hard(await c.nativeControls(page)); });
             test("6.4 text ≥12px, legible weight, contrast ≥4.5:1 (3:1 large) [P11 P34]", async ({ page }) => {
                 await open(page, r);
-                const { hard: list, eye } = await c.illegibleText(page, !!allow.lightWeights);
+                const { hard: list0, eye } = await c.illegibleText(page, !!allow.lightWeights);
+                // 6.1.0: small text (< 16 px) with tightened letter-spacing crowds its letters (layout.smallTextTracking, em)
+                const { smallTracking } = await import("../../lib/choices.js");
+                const { smallTextTracking } = await import("../checks/choices.js");
+                const list = [...list0, ...smallTracking(await smallTextTracking(page), { minEm: Number(cfg.layout?.smallTextTracking ?? 0) })];
                 if (eye.length)
                     test.info().annotations.push({ type: "check by eye", description: fmt(eye) });
                 hard(list);

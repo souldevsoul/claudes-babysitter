@@ -45,7 +45,11 @@
 //                    → re-vendor the latest release into the product (keeps babysitter.config.json and .babysitter/),
 //                      print what changed since the old version, add the version check to the CI workflows
 //   version-check    → the product's copy against the latest release: a minor behind warns, a major behind fails
-//   doctor           → how the product is wired (hooks, CI, config) + the version check
+//   doctor           → how the product is wired (hooks, CI, config) + the version check; 6.1.0: the config against
+//                      the app (routes, roles, currencies, facts, terms, menus) and the freshness of the runtime results
+//   structure [--json] → the site's structure from the source (menus, signed-in pages, plans) + R2 R3 R4 R5 R9 R10 R12 R13 R17 R18
+//   gate [--ci]      → the push gate: gate.checks (M1 A5 2.25 CT10 B4) in a browser on the changed routes (every route
+//                      with --ci), then the freshness gate — runtime results must be about the code being pushed
 //   after-merge      → the git post-merge / post-rewrite re-check: static check of what the merge changed, then the
 //                      runtime checks on the routes it reached (when a dev server / preview answers)
 import { spawnSync, spawn } from "node:child_process";
@@ -98,9 +102,66 @@ switch (cmd) {
     console.log(`Claude's Babysitter — ${repo}`);
     for (const p of w.present) console.log(`  ✓ ${p}`);
     for (const m of w.missing) console.log(`  ✗ ${m.piece} — ${m.fix}`);
+    // 6.1.0: the config against the app (routes, roles, currencies, facts, terms, menus) and the runtime run's freshness
+    let configErrors = 0;
+    try {
+      const cfgFile = join(repo, "babysitter.config.json");
+      const cfg = existsSync(cfgFile) ? JSON.parse((await import("node:fs")).readFileSync(cfgFile, "utf8")) : {};
+      const { configProblems } = await import("../lib/doctor.js");
+      const ps = configProblems(repo, cfg);
+      console.log(ps.length ? `babysitter.config.json against the app: ${ps.length} problem(s)` : "  ✓ babysitter.config.json matches the app (routes, roles, currencies, facts, terms, menus)");
+      for (const p of ps) console.log(`  ${p.level === "error" ? "✗" : "!"} ${p.key}: ${p.what}`);
+      configErrors = ps.filter((p) => p.level === "error").length;
+      const { freshness } = await import("../lib/freshness.js");
+      const f = freshness(repo, cfg);
+      console.log(f.fresh ? `  ✓ runtime results are fresh (${f.why})` : `  ! runtime results are stale: ${f.why} — ${f.command}`);
+    } catch (e) { console.log(`  ! config check failed: ${e.message}`); }
     const v = spawnSync(process.execPath, [join(root, "bin/version-check.mjs"), "--repo", repo], { stdio: "inherit" }).status ?? 0;
-    process.exit(v);
+    process.exit(v || (configErrors ? 1 : 0));
     break;
+  }
+  case "gate": {
+    // 6.1.0: the push gate — the browser checks of gate.checks on the routes the change reaches (every route in CI),
+    // then the freshness gate (lib/freshness.js): the runtime results must be about the code being pushed
+    const repo = process.env.BABYSITTER_ROOT || process.cwd();
+    const { readFileSync: rf0 } = await import("node:fs");
+    let cfg = {};
+    try { cfg = JSON.parse(rf0(join(repo, "babysitter.config.json"), "utf8")); } catch { }
+    if (cfg.gate === false) { console.error("babysitter gate: off (gate: false)"); process.exit(0); }
+    const { freshness, GATE_CHECKS, gateGrep } = await import("../lib/freshness.js");
+    const ci = !!process.env.CI || rest.includes("--ci");
+    const ids = cfg.gate?.checks || GATE_CHECKS;
+    if (cfg.gate?.browser !== false && ids.length) {
+      console.error(`babysitter gate: ${ids.join(", ")} in a browser on ${ci ? "every route" : "the routes this push changes"}`);
+      const r = spawnSync(process.execPath, [join(root, "bin/babysitter.mjs"), "e2e", ci ? "--full" : "--changed", "--grep", gateGrep(ids), ...rest.filter((a) => a !== "--ci")], { cwd: repo, stdio: "inherit", env: { ...process.env, BABYSITTER_ROOT: repo, BABYSITTER_GATE: "1" } });
+      if (r.status) { console.error("babysitter gate: the gate's browser checks failed — fix them, or push with --no-verify deliberately"); process.exit(r.status); }
+    }
+    const f = freshness(repo, cfg);
+    if (f.fresh) { console.error(`babysitter gate: runtime results are fresh (${f.why})`); process.exit(0); }
+    const mode = cfg.gate?.freshness ?? "warn"; // 6.1.0: warns until the owner switches it to "block"
+    console.error(`babysitter gate: runtime results are STALE — ${f.why}.\n  Run: ${f.command}${mode === "block" ? "\n  (gate.freshness: \"warn\" lets the push through with this message)" : "\n  (the push goes through: gate.freshness is \"warn\" — \"block\" makes stale results stop the push)"}`);
+    process.exit(mode === "block" ? 1 : 0);
+  }
+  case "structure": {
+    // 6.1.0: the site's structure read from the source (lib/structure.js) — menus, signed-in pages, plans — and the
+    // structure rules over it (R2 R3 R4 R5 R9 R10 R12 R13 R17 R18). --json for the model as JSON.
+    const repo = process.env.BABYSITTER_ROOT || rest.find((x) => !x.startsWith("-")) || process.cwd();
+    const { readFileSync: rf0 } = await import("node:fs");
+    let cfg = {};
+    try { cfg = JSON.parse(rf0(join(repo, "babysitter.config.json"), "utf8")); } catch { }
+    const { buildSite } = await import("../lib/content-site.js");
+    const { repoFileList } = await import("../lib/content-lint.js");
+    const S = await import("../lib/structure.js");
+    const all = repoFileList(repo);
+    const site = buildSite(repo, { cfg, files: all });
+    const model = S.structureModel(site, { repo, all });
+    const found = S.structureFindings(site, { repo, cfg, all });
+    if (rest.includes("--json")) { console.log(JSON.stringify({ model, findings: found }, null, 2)); process.exit(found.length ? 1 : 0); }
+    console.log(`Pages: ${model.pages.length} (signed in: ${model.signedIn.length}); sells: ${model.sells ? "yes" : "no"}; plans in pricing sources: ${model.plans.length}`);
+    for (const [m, items] of Object.entries(model.menus)) if (items.length) console.log(`  ${m}: ${items.slice(0, 12).join(" · ")}${items.length > 12 ? ` (+${items.length - 12})` : ""}`);
+    for (const f of found) console.log(`[${f.id}] ${f.what}\n   fix: ${f.fix}\n   at: ${[...new Set(f.report.map((r) => r.where))].slice(0, 6).join("; ")}`);
+    console.log(`babysitter structure: ${found.length} problem(s)`);
+    process.exit(found.length ? 1 : 0);
   }
   case "content": node("bin/content-lint.mjs", rest); break;
   case "text": node("bin/text-pass.mjs", rest); break;
@@ -398,10 +459,14 @@ switch (cmd) {
     const mtime = () => { try { return statSync(reportFile).mtimeMs; } catch { return null; } };
     const before = mtime();
     const t0 = Date.now();
+    // 6.1.0: the code this run checks (the freshness gate compares it with the code at push time)
+    const startedAt = new Date().toISOString();
+    const checkedTree = await (async () => { try { const { treeState } = await import("../lib/freshness.js"); return treeState(ROOT); } catch { return {}; } })();
     let status = await phase("checks (Playwright)", () => playwright(args, env));
     if (server) await phase("server stop", () => server.stop());
     const fresh = mtime() !== null && mtime() !== before;
-    try { md(join(ROOT, ".babysitter"), { recursive: true }); wf(modeFile, JSON.stringify({ express: eng === "express", engine: eng, at: new Date().toISOString(), ms: Date.now() - t0 })); } catch { }
+    try { md(join(ROOT, ".babysitter"), { recursive: true }); const subset = process.env.BABYSITTER_GATE === "1" || !!env.BABYSITTER_EXPRESS_GREP || args.some((a) => /^(-g|--grep)(=|$)/.test(a));
+      wf(modeFile, JSON.stringify(subset && lastMode?.head ? { ...lastMode, gate: { at: startedAt, status, ...checkedTree } } : { express: eng === "express", engine: eng, at: startedAt, ms: Date.now() - t0, ...checkedTree, full: !changedFlag && !since && !lastFailed && !only && !process.env.ROUTES })); } catch { }
     if (!fresh) {
       console.error(`\n${"✗".repeat(3)} babysitter e2e: Playwright stopped before it wrote a report (exit ${status}) — nothing was checked.\n    The error is printed above. Common causes: a browser that is not installed (npx playwright install chrome), a\n    BASE_URL that does not answer, a Node version the installed @playwright/test does not support.`);
       if (banner) console.error(banner);
@@ -435,6 +500,6 @@ switch (cmd) {
   case "after-merge": node("bin/after-merge.mjs", rest); break;
   case "misses": node("bin/misses.mjs", rest); break;
   default:
-    console.log("usage: babysitter <init|update|check|version-check|doctor|audit|content|prepare|test-ui|e2e|fix-plan|after-merge|misses> [...]\n  e2e [--skip-prepare] [--quick] [--only ui|acceptance|content|product] [--last-failed] [--full | --changed | --since <ref>] [--full-matrix] [--server build|dev|url] [--classic | --express] [--no-cache]\n  init [repo] [--new|--existing] [--link|--vendor] [--ci] [--url URL] [--dev-url URL] [--dry-run] [--no-install] [--yes] [--force]");
+    console.log("usage: babysitter <init|update|check|version-check|doctor|structure|gate|audit|content|prepare|test-ui|e2e|fix-plan|after-merge|misses> [...]\n  e2e [--skip-prepare] [--quick] [--only ui|acceptance|content|product] [--last-failed] [--full | --changed | --since <ref>] [--full-matrix] [--server build|dev|url] [--classic | --express] [--no-cache]\n  init [repo] [--new|--existing] [--link|--vendor] [--ci] [--url URL] [--dev-url URL] [--dry-run] [--no-install] [--yes] [--force]");
     process.exit(cmd ? 2 : 0);
 }

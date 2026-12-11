@@ -53,6 +53,20 @@ const toolProjects = schemes.flatMap((scheme) => viewports(cfg).flatMap((v) => {
         { name: `${name}${SITE_SUFFIX}`, use, testMatch: siteMatch, testIgnore: /page\.spec\.js$/, ...siteGrep },
     ];
 }));
+// 6.1.0: R1 (scroll after a navigation) in WebKit too — one offset was seen in Safari only. One extra project at a
+// phone width that runs R1 alone; on by default in CI, opt-in locally (BABYSITTER_WEBKIT=1 or invariants.webkit: true;
+// invariants.webkit: false / BABYSITTER_WEBKIT=0 turns it off). Needs `npx playwright install webkit`.
+const WEBKIT = process.env.BABYSITTER_WEBKIT === "1" || (process.env.BABYSITTER_WEBKIT !== "0" && cfg.invariants?.webkit !== false && (cfg.invariants?.webkit === true || !!process.env.CI));
+export const WEBKIT_PROJECT = "webkit-390";
+const webkitProjects = !WEBKIT || process.env.BABYSITTER_ONLY && process.env.BABYSITTER_ONLY !== "ui" ? [] : [{
+    name: WEBKIT_PROJECT,
+    use: { ...vpUse({ width: 390, height: 844 }, "light"), browserName: "webkit", channel: undefined, isMobile: true },
+    testMatch: ENGINE === "page" ? /page\.spec\.js$/ : /invariants\.spec\.js$/,
+    // the page engine reads the rule filter from the project's metadata (playwright/express.js selectRules); the
+    // classic / express engines filter by title
+    metadata: { rules: "^R1 " },
+    ...(ENGINE === "page" ? {} : { grep: /\bR1 / }),
+}];
 export default defineConfig({
     testDir: ".",
     // a page checked in several states / languages takes longer; the state and locale tests set their own budgets
@@ -71,6 +85,7 @@ export default defineConfig({
     },
     projects: [
         ...toolProjects,
+        ...webkitProjects,
         ...(hasProductE2E ? [{ name: "product", testDir: productE2E, testMatch: testMatchFor(productSpecs.ours), use: { viewport: { width: 1440, height: 900 } } }] : []),
     ],
 });

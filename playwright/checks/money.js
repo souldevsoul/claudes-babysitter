@@ -410,14 +410,15 @@ export const bundlePrices = (page, { scope = null } = {}) => page.evaluate(({ MO
  * prices were converted into, where each amount was rounded on its own — one unit of the last shown decimal (plus
  * that per part) is allowed; in the base currency the amounts are exact (half a cent).
  */
-export function bundleMismatches(bundles = [], { converted = false } = {}) {
+export function bundleMismatches(bundles = [], { converted = false, tolerance = null } = {}) {
   const out = [];
   for (const b of bundles) {
     const parts = b.parts || [];
     if (parts.length < 2 || parts.some((p) => p.code !== b.code) || (b.saving?.code && b.saving.code !== b.code)) continue;
     const sum = parts.reduce((s, p) => s + p.value, 0);
     const unit = 10 ** -(b.decimals || 0);
-    const tol = converted ? unit * (parts.length + 1) / 2 + 0.005 : b.decimals ? 0.005 : 0.5;
+    // 6.1.0: money.bundleTolerance (in the shown currency's units; 0 = the sum exactly, also after a conversion)
+    const tol = tolerance != null ? tolerance + 0.0049 : converted ? unit * (parts.length + 1) / 2 + 0.005 : b.decimals ? 0.005 : 0.5;
     let exp = sum, how = `${parts.map((p) => p.raw).join(" + ")} = ${b.code} ${r2(sum).toFixed(2)}`;
     if (b.saving?.amount != null) { exp = sum - b.saving.amount; how += `, less the stated saving ${b.saving.amount} = ${r2(exp).toFixed(2)}`; }
     else if (b.saving?.pct != null) { exp = sum * (1 - b.saving.pct / 100); how += `, less the stated ${b.saving.pct}% = ${r2(exp).toFixed(2)}`; }

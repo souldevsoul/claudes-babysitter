@@ -5,6 +5,7 @@
 
 import { copyFindings } from "./checks/content.js";
 import { decided, noteDecision, noteNotTested } from "./skip.js";
+import { loadConfig } from "./project.js";
 
 /** Defaults for babysitter.config.json → acceptance. Every one is an owner decision; override per product. */
 export const DEFAULTS = {
@@ -160,7 +161,11 @@ export function legalOrderFindings(links = [], acc = DEFAULTS) {
         if (!max || l.rank > max.rank) max = l;
     }
     const ci = legal.findIndex((l) => l.group === "cookies"), mi = legal.findIndex((l) => l.group === "cookie-settings");
-    if (acc.footerManageCookies) {
+    // 6.1.0: footerManageCookies "required" (= true) | "forbidden" (the product keeps it on the Cookie Policy page only)
+    // | "either" (= false)
+    const fmc = acc.footerManageCookies === true ? "required" : acc.footerManageCookies === false ? "either" : acc.footerManageCookies;
+    if (fmc === "forbidden" && mi >= 0) out.push({ what: '"Manage cookies" is in the footer — acceptance.footerManageCookies "forbidden": the product keeps it on the Cookie Policy page [F1]', ...at(legal[mi]) });
+    if (fmc === "required") {
         if (ci < 0) out.push({ what: "footer has no Cookie Policy link [F1, BQA 6]", where: "footer" });
         if (mi < 0) out.push({ what: 'footer has no "Manage cookies" — it goes right after Cookie Policy [F1, BQA 6/7]', where: "footer" });
         else if (ci >= 0 && mi !== ci + 1) out.push({ what: '"Manage cookies" does not follow Cookie Policy directly [F1, BQA 6]', ...at(legal[mi]) });
@@ -604,8 +609,14 @@ export async function cookieConsent(page, { acc = DEFAULTS } = {}) {
         const ts = Array.from(document.querySelectorAll('[role=switch], [role=checkbox], input[type=checkbox], button[aria-pressed]')).filter((t) => window.__uiVisible(t));
         return { total: ts.length, enabled: ts.filter((t) => !t.matches(":disabled, [aria-disabled=true], [data-disabled]")).length };
     });
+    // 6.1.0: acceptance.cookieCategories — "used" (the default: a switch for each category the site uses, C2 checks
+    // that offered ones are used) or "standard" (the product's choice: Necessary, locked on, plus Analytics and
+    // Marketing switches whenever "Manage" exists)
+    const standard = (loadConfig().acceptance || {}).cookieCategories === "standard";
     if (info.total === 0)
         out.push({ id: "C1", what: "cookie preferences show no per-category toggles [C1, BQA]", where: "cookie preferences" });
+    else if (standard && (info.total < 3 || info.total - info.enabled !== 1))
+        out.push({ id: "C1", what: `cookie preferences show ${info.total} switch(es), ${info.total - info.enabled} locked — acceptance.cookieCategories "standard" asks for Necessary (locked on), Analytics and Marketing [C1]`, where: "cookie preferences" });
     else if (info.enabled === 0)
         out.push({ id: "C5", what: "every cookie category is locked on — only strictly necessary may be locked [C5, BQA]", where: "cookie preferences" });
     // C4: the banner and the preferences are one surface — never two cookie boxes on screen at once

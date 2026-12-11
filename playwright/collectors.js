@@ -7,6 +7,7 @@ import * as Rh from "./checks/rhythm.js";
 import * as looks from "./checks/looks.js";
 import * as boxes from "./checks/boxes.js";
 import * as nf from "./checks/nav-flows.js";
+import * as inv from "./checks/invariants.js";
 import { collector } from "./snapshots.js";
 import { loadConfig } from "./project.js";
 
@@ -31,4 +32,7 @@ collector("dropdownMarks", { when: TWO, interactive: true }, async (page) => (aw
 // acceptance.spec — site-wide (desktop)
 collector("shapes", { when: DESKTOP }, (page, route) => c.collectShapes(page, route.path));
 collector("controls", { when: DESKTOP }, (page) => nf.collectControls(page));
+// invariants.spec — R11 gaps per template, R14 auth layouts (one mobile, one desktop width)
+collector("gaps", { when: TWO }, (page) => inv.gaps(page));
+collector("authBox", { when: TWO }, (page, route) => (/^\/(sign-?in|sign-?up|log-?in|register|forgot|reset|auth)(\/|$)/i.test(route.path) ? inv.authBox(page) : null));
 collector("links", { when: DESKTOP }, (page) => page.$$eval("a[href]", (as) => as.map((x) => x.href)));

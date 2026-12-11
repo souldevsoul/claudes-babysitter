@@ -160,7 +160,7 @@ export function registerRoutes() {
                 atEdges();
                 test.setTimeout(120_000);
                 const { ctx, page } = await openHere(shared, browser, route, DEFAULT);
-                const list = [...(await run.anchorTargets(page)), ...(await run.scrollAfterNavigation(page))];
+                const list = [...(await run.anchorTargets(page)), ...(await run.scrollAfterNavigation(page, { max: cfg.invariants?.navLinks ?? 4, footerAnchor: cfg.invariants?.footerAnchor || "anchor" }))];
                 await ctx.close();
                 hard(list);
             });
