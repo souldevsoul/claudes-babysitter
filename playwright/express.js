@@ -39,6 +39,7 @@ import * as SNAP from "./snapshots.js";
 import { because } from "../lib/skip-kinds.js";
 import { isFast, isInteractive, phaseOfClass, fastSkipText } from "../lib/run-profile.js";
 import { tabsOf, batches, pool, makeGuard, tabsLogger } from "../lib/tabs.js";
+import { budgetPlan, cellGate, cellRan, pageDone } from "./budget.js";
 
 // 6.0.0: the page engine (default) is express mode with one page test per route for EVERY suite (page.spec.js);
 // "express" is the 5.x mode (one page test per route per suite file); "classic" a fresh page per check.
@@ -65,7 +66,8 @@ const ACTS = [
 ];
 // never cached: sampled over time (motion, layout shift), or measured against something outside the page (DNS, other
 // pages, sign-in) — besides what a run sees at runtime (network during the check, another page, another context)
-const UNCACHEABLE = [/^6\.12 /, /^2\.13 CLS/, /^CT9\/CT10/, /^states/, /^3\.8 in-app/, /^4\.5\/J1\/D4/, /^J2 /];
+// 6.4.0: E1 reads the console and network of the load, which the render hash does not see
+const UNCACHEABLE = [/^6\.12 /, /^2\.13 CLS/, /^CT9\/CT10/, /^states/, /^3\.8 in-app/, /^4\.5\/J1\/D4/, /^J2 /, /^E1 /];
 
 let PROFILE;
 const profile = () => {
@@ -82,6 +84,8 @@ const NAVIGATES = [/^states/, /^3\.8 in-app/, /^4\.5\/J1\/D4/, /^J2 /, /^3\.5 th
 const actTier = (title) => (HOVERS.some((r) => r.test(title)) ? 1.6 : NAVIGATES.some((r) => r.test(title)) ? 2.2 : 2);
 // 6.3.1: the checks OF the cookie card run with it shown, before the card is closed for the rest (consentOnce)
 const COOKIE_RULES = [/^4\.6 /, /^6\.12 overlays that appear by themselves/];
+// 6.4.0: checks that read what the shared load recorded from its first byte (loadRecord) instead of a load of their own
+const SHARED_LOAD_RECORD = [/^E1 /];
 function phaseOf(file, rule) {
   const ph = phaseOf0(file, rule);
   return ph >= 1.5 && ph < 3 && COOKIE_RULES.some((r) => r.test(rule.title)) ? 1.5 : ph;
@@ -412,10 +416,15 @@ class Shared {
   }
   async newSlot(kind, rule) {
     await this.closeSlot();
-    const ctx = await this.browser.newContext(this.options(rule));
-    const slot = { ctx, page: null, kind, sig: null, dirty: false, bodies: [], collecting: true, opts: JSON.stringify(this.options(rule)) };
+    const o = this.options(rule);
+    // 6.4.0: once the cookie card was closed with the product's own most private choice (consentOnce), every later
+    // context of this page test starts with that choice — what the product stored for it and nothing else (the
+    // cookies / storage entries the click added or changed), so the card does not come back on every reload
+    const ctx = await this.browser.newContext(this.consent && !COOKIE_RULES.some((r) => r.test(rule?.title || "")) ? { ...o, storageState: withState(o.storageState, this.consent) } : o);
+    const slot = { ctx, page: null, kind, sig: null, dirty: false, bodies: [], collecting: true, opts: JSON.stringify(o) };
     this.watch(slot);
     slot.page = await ctx.newPage();
+    recordLoad(slot);
     this.slot = slot;
     return slot;
   }
@@ -493,6 +502,13 @@ class Shared {
     if (kind === "page" && p === "close") return async () => { self.markDirty("page closed"); };
     const read = READ[kind]?.has(p);
     const undoable = !read && REVERSIBLE[kind]?.has(p);
+    // 6.4.0: a check that reads the page at another width (2.5 and R6 at 360, R7 at 1024) resizes it; settle() puts the
+    // width back and compares the page with its pristine print, so the next check is served the same load
+    if (kind === "page" && p === "setViewportSize" && self.slot && real === self.slot.page && !(c && c.inOpener)) return async (...args) => {
+      if (!self.slot.resizedFrom) self.slot.resizedFrom = real.viewportSize();
+      if (c) c.flags.resized = true;
+      return real.setViewportSize(...args.map((a) => self.unwrapArg(a)));
+    };
     return (...args) => {
       if (undoable && !(c && c.inOpener)) { if (self.slot) self.slot.touched = `${kind}.${String(p)}`; if (c) c.flags.hovered = true; }
       else if (!read && !(c && c.inOpener)) { self.markDirty(`${kind}.${String(p)}`); if (c) c.flags.acted = `${kind}.${String(p)}`; }
@@ -567,6 +583,18 @@ class Shared {
     // the open did not finish (it threw or ran out of time before the pristine print): the page is not known to be
     // pristine, so the next check gets a fresh one
     if (!s.fp) { s.dirty = "no pristine print"; return; }
+    if (s.resizedFrom) {
+      const want = s.resizedFrom;
+      s.resizedFrom = null;
+      const now = s.page.viewportSize();
+      if (want && (!now || now.width !== want.width || now.height !== want.height)) {
+        await s.page.setViewportSize(want).catch(() => { s.dirty = "page.setViewportSize (not put back)"; });
+        if (s.dirty) return;
+        // resize handlers (often debounced) and the transitions the width change started
+        await s.page.waitForTimeout(300);
+        await s.page.evaluate(() => Promise.race([Promise.all(document.getAnimations().filter((a) => { const t = a.effect?.getComputedTiming?.(); return a.playState === "running" && t && Number.isFinite(t.endTime); }).map((a) => { try { a.finish(); } catch { } return a.finished.catch(() => { }); })), new Promise((r) => setTimeout(r, 1000))])).catch(() => { });
+      }
+    }
     await s.page.evaluate(STAMP_RESTORE).catch(() => { });
     if (s.touched) {
       const why = s.touched;
@@ -720,6 +748,59 @@ function RENDER_HASH() {
 }
 void ATTR;
 
+/* ───────── 6.4.0: the shared load's record, the consent carried ───────── */
+/** Console errors, page errors and responses of a slot's page from its first byte (E1 reads them: loadRecord). */
+function recordLoad(slot) {
+  const rec = { events: [] };
+  slot.record = rec;
+  const page = slot.page;
+  page.on("console", (m) => { if (m.type() === "error" && rec.events.length < 500) rec.events.push({ kind: "console", obj: m, t: Date.now() }); });
+  page.on("pageerror", (e) => { if (rec.events.length < 500) rec.events.push({ kind: "pageerror", obj: e, t: Date.now() }); });
+  page.on("response", (r) => { if (r.status() >= 400 && rec.events.length < 500) rec.events.push({ kind: "response", obj: r, t: Date.now() }); });
+}
+/**
+ * What the page a check was served saw while it loaded: [{ kind: "console"|"pageerror"|"response", obj }] from the
+ * first byte until `settleMs` after the load — the window a listener attached before page.goto and read `settleMs`
+ * after the open would have seen. null outside the page engine, or when the page was not opened by `open` here.
+ */
+export async function loadRecord(page, settleMs = 500) {
+  const c = cur();
+  const S = c?.S;
+  if (!S || !S.isPage(page) || !S.slot?.record || !S.slot.loadedAt || S.slot.kind !== "page") return null;
+  const until = S.slot.loadedAt + settleMs;
+  const wait = until - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  return S.slot.record.events.filter((e) => e.t <= until).map(({ kind, obj }) => ({ kind, obj }));
+}
+const cookieId = (x) => `${x.name}|${x.domain}|${x.path}`;
+/** The cookies and storage entries `after` has that `before` did not (or with another value) — or null. */
+export function stateDelta(before, after) {
+  if (!after) return null;
+  const had = new Map((before?.cookies || []).map((x) => [cookieId(x), x.value]));
+  const cookies = (after.cookies || []).filter((x) => had.get(cookieId(x)) !== x.value);
+  const origins = [];
+  for (const o of after.origins || []) {
+    const was = new Map(((before?.origins || []).find((b) => b.origin === o.origin)?.localStorage || []).map((x) => [x.name, x.value]));
+    const ls = (o.localStorage || []).filter((x) => was.get(x.name) !== x.value);
+    if (ls.length) origins.push({ origin: o.origin, localStorage: ls });
+  }
+  return cookies.length || origins.length ? { cookies, origins } : null;
+}
+/** A context's storageState (a file, an object or none) with `delta` laid over it. */
+export function withState(base, delta) {
+  let b = { cookies: [], origins: [] };
+  if (typeof base === "string") { try { b = JSON.parse(readFileSync(base, "utf8")); } catch { } }
+  else if (base && typeof base === "object") b = base;
+  const cookies = [...(b.cookies || []).filter((x) => !delta.cookies.some((d) => cookieId(d) === cookieId(x))), ...delta.cookies];
+  const origins = (b.origins || []).map((o) => ({ ...o, localStorage: [...(o.localStorage || [])] }));
+  for (const d of delta.origins) {
+    let o = origins.find((x) => x.origin === d.origin);
+    if (!o) { o = { origin: d.origin, localStorage: [] }; origins.push(o); }
+    for (const e of d.localStorage) { o.localStorage = o.localStorage.filter((x) => x.name !== e.name); o.localStorage.push(e); }
+  }
+  return { cookies, origins };
+}
+
 /* ───────── openers ───────── */
 const argSig = (args) => { try { return JSON.stringify(args); } catch { return String(Math.random()); } };
 function pageOpener(key, fn, sigOf) {
@@ -747,6 +828,7 @@ function pageOpener(key, fn, sigOf) {
       c.inOpener = true;
       const t0 = Date.now();
       try { slot.ret = await fn(slot.page, ...args); } finally { c.inOpener = false; S.loadMs += Date.now() - t0; }
+      slot.loadedAt = Date.now();
       S.loads++;
       await S.baseline();
       c.served = "loaded";
@@ -839,6 +921,19 @@ const widest = () => (WIDEST ??= (() => { try { const v = viewports(loadConfig()
 const ruleId = (title) => String(title).split(" ")[0];
 /** Why this check does not run on this page test (a by-design scope skip), or null. */
 function gate(rule, real, shared) {
+  shared.budgeted = false;
+  const why = gate0(rule, real, shared);
+  if (why) return why;
+  // 6.4.0 fast budget (lib/fast-budget.js): last, once every other reason to skip has had its say — an interactive
+  // check on a representative or affected route runs only when the run's budget has room for it
+  const F = isFast() && shared.fast ? shared.fast : null;
+  if (!F || !(F.rep || F.affected) || !PAGE_ENGINE || rule.synthetic || !shared.merged || !isInteractive(rule.title) || !budgetPlan()) return null;
+  const b = cellGate({ project: real.project.name, route: routeKey(shared.route), title: rule.title, id: ruleId(rule.title), current: { project: real.project.name, route: routeKey(shared.route), t0: shared.t0, interactiveMs: shared.interactiveMs || 0 } });
+  if (b) return b;
+  shared.budgeted = true;
+  return null;
+}
+function gate0(rule, real, shared) {
   if (!PAGE_ENGINE || rule.synthetic || !shared.merged) return null;
   const project = real.project.name;
   const title = rule.title;
@@ -1021,7 +1116,7 @@ async function openContainer(group, fx, info, { containerId = null, started = Da
   const base0 = { timeout: info.timeout || 0, started, request: fx.request };
   const rules = selectRules(group, info, containerId);
   const S = new Shared(fx.browser, info, group, fx.opts);
-  const shared = { containerId, entry: CACHE ? X.readEntry(STATE_DIR, containerId) : null, merged: !!group.merged, route: group.route, fp: null };
+  const shared = { containerId, entry: CACHE ? X.readEntry(STATE_DIR, containerId) : null, merged: !!group.merged, route: group.route, fp: null, t0, interactiveMs: 0 };
   await S.fresh(null, null);
   return { group, info, containerId, base0, rules, S, shared, out: [], synth: [], done: new Set(), t0, closed: false };
 }
@@ -1036,13 +1131,22 @@ async function runPhase(C, pick = () => true) {
     // tabs mode: an acting check runs with its page in front (hover, focus and animations are those of a visible tab)
     if (TABS > 1 && C.front && rule.phase >= 1.5) await S.slot?.page?.bringToFront?.().catch(() => { });
     const prof = profile()[ruleKey(info.titlePath[0], rule.title)];
-    let rec = await runRule(S, group, rule, info, base0, shared, !!prof?.own);
+    // 6.4.0: a check that now reads the shared load's record (E1) no longer needs the own page the last run learned
+    const own = !!prof?.own && !SHARED_LOAD_RECORD.some((r) => r.test(rule.title));
+    const r0 = Date.now();
+    let rec = await runRule(S, group, rule, info, base0, shared, own);
     if (rec.retry && rec.status !== "timedOut") {
       // it touched the page before opening it: run it again, from the start, on its own fresh page
       const why = rec.retry;
       rec = await runRule(S, group, rule, info, base0, shared, true);
       rec.annotations.push({ type: "express", description: `ran on its own fresh page: it needs one (${why})` });
     }
+    if (!rule.synthetic && isInteractive(rule.title)) {
+      const ms = Date.now() - r0;
+      shared.interactiveMs = (shared.interactiveMs || 0) + ms;
+      if (shared.budgeted) cellRan({ project: info.project.name, route: routeKey(shared.route), title: rule.title, ms });
+    }
+    shared.budgeted = false;
     if (DEBUG) console.log(`[express] ${rule.title.slice(0, 60)} → ${rec.status} (${rec.served}${rec.cached ? ", cached" : ""}${rec.dirty ? `, left dirty: ${S.slot?.dirty}` : ""}) ${rec.ms}ms`);
     // the page engine's own steps (the snapshot for the site-wide tests) are timed, not reported as checks
     if (rule.synthetic) { C.synth.push({ title: rule.title, ms: rec.ms, status: rec.status, error: rec.errors?.[0]?.message || null }); continue; }
@@ -1061,8 +1165,16 @@ async function consentOnce(S, C) {
   if (!s || s.kind !== "page" || !s.page || s.page.isClosed()) return null; // no page yet: tried again at the next acting check
   const t0 = Date.now();
   const { dismissCookieCard } = await import("./checks.js");
+  const before = await s.ctx.storageState().catch(() => null);
   const got = await dismissCookieCard(s.page).catch(() => null);
-  if (got && got.kind) S.markDirty(`cookie card closed with "${got.label}"`);
+  if (got && got.kind) {
+    S.markDirty(`cookie card closed with "${got.label}"`);
+    // 6.4.0: what the choice stored, carried into the page test's later contexts (Shared.newSlot)
+    await s.page.waitForTimeout(150).catch(() => { });
+    const after = await s.ctx.storageState().catch(() => null);
+    const delta = stateDelta(before, after);
+    if (delta) S.consent = delta;
+  }
   C.synth.push({ title: got ? (got.kind ? `cookie card closed before the interactive checks: "${got.label}" (${got.kind}; never "accept")${got.closed ? "" : " — it stayed open"}` : `cookie card kept: no reject / close / plain OK control on it (accept is never pressed)`) : "no cookie card", ms: Date.now() - t0, status: "passed", error: null });
   return got || { none: true };
 }
@@ -1073,7 +1185,8 @@ async function closeContainer(C) {
   if (C.shared?.cut?.length) synth.push({ title: `time budget: ${C.shared.cut.length} check(s) that act on the page cut (${C.shared.cut.join(", ")})`, ms: 0, status: "passed", error: null });
   // the checks are reported in their own order (as the page test without tabs would have)
   out.sort((a, b) => C.rules.findIndex((r) => r.title === a.title) - C.rules.findIndex((r) => r.title === b.title));
-  const stats = { loads: S.loads, loadMs: S.loadMs, resets: S.resets, rules: out.length, cached: out.filter((r) => r.cached).length, own: out.filter((r) => r.served === "own page").length, ms: Date.now() - C.t0, steps: synth, ...(TABS > 1 ? { tabs: TABS } : {}) };
+  const stats = { loads: S.loads, loadMs: S.loadMs, resets: S.resets, rules: out.length, cached: out.filter((r) => r.cached).length, own: out.filter((r) => r.served === "own page").length, ms: Date.now() - C.t0, interactiveMs: C.shared?.interactiveMs || 0, steps: synth, ...(TABS > 1 ? { tabs: TABS } : {}) };
+  if (group.route) pageDone({ project: info.project.name, route: routeKey(group.route), ms: stats.ms, interactiveMs: stats.interactiveMs });
   const payload = { version: 1, containerId, file: relative(info.project.testDir, group.file), route: group.route, stats, rules: out.map(({ start, ...r }) => r) };
   await info.attach("express-results.json", { body: Buffer.from(JSON.stringify(payload)), contentType: "application/json" });
   if (CACHE) { try { X.writeEntry(STATE_DIR, containerId, out); } catch { } }

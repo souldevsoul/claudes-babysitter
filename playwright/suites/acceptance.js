@@ -5,7 +5,7 @@
 // (write the reason in acceptance.skipReasons). Owner decisions (2FA, footer "Manage cookies", company line,
 // currencies) live in babysitter.config.json → acceptance.
 //   npm run babysitter -- e2e            # prepare (login + crawl) + this suite + the UI checks + e2e/*.spec.ts
-import { test, expect, describeRoute, opener } from "../express.js";
+import { test, expect, describeRoute, opener, EXPRESS, loadRecord } from "../express.js";
 import { open as sharedOpen } from "../load.js";
 import * as c from "../checks.js";
 import * as a from "../acceptance.js";
@@ -92,7 +92,15 @@ export function registerRoutes() {
             test("E1 no console errors or failed requests while the page loads [testers, Dec 2026]", async ({ page }) => {
                 test.skip(!on("E1"), why("E1"));
                 test.skip(!/desktop-1440/.test(test.info().project.name), scope("E1", "once per page, at desktop width"));
-                const w = a.watchConsole(page, { allow: acc.consoleAllow || [], origin: new URL(test.info().project.use.baseURL || "http://x").origin });
+                const opts = { allow: acc.consoleAllow || [], origin: new URL(test.info().project.use.baseURL || "http://x").origin };
+                // 6.4.0 page engine: the shared load recorded the console and the network from its first byte — read
+                // that (until 500 ms after the open, as below) instead of a load of its own
+                if (EXPRESS) {
+                    await open(page, r);
+                    const ev = await loadRecord(page, 500);
+                    if (ev) { hard(a.consoleFromRecord(page, ev, opts)); return; }
+                }
+                const w = a.watchConsole(page, opts);
                 await open(page, r);
                 await page.waitForTimeout(500);
                 hard(w.stop());

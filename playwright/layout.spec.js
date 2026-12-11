@@ -15,6 +15,7 @@ import { scope, decision } from "./skip.js";
 import { readSnapshot, fastRoutesFor } from "./snapshots.js";
 import "./collectors.js";
 import { cfg, ROUTES, STRICT, lay, APP, PRODUCT, notes, fmt, goto, open, hard, soft, registerRoutes } from "./suites/layout.js";
+import { siteGate } from "./budget.js";
 // the checks of every route (playwright/suites/layout.js): their own tests in the classic engine; in the page engine
 // (the default) they run inside the one page test of each route (page.spec.js) and this call registers nothing
 registerRoutes();
@@ -107,6 +108,8 @@ test.describe("site-wide layout", () => {
     // top-up dialog; one unit and basis for one entity's rate
     test("B4 one conversion everywhere: the same credits cost the same in each currency on every page and in the top-up dialog; one unit per rate", async ({ browser }, info) => {
         test.skip(!/desktop-1440/.test(info.project.name), scope("*", "once per run"));
+        // 6.4.0 fast budget: it acts on the representative pages; it runs when the run's budget has room (playwright/budget.js)
+        siteGate(info, test.skip);
         // 6.0.0: the cap is reported, never silent (layout.moneyRoutes; 0 = every route)
         const cap = Number(lay.moneyRoutes ?? 40);
         const capped = cap > 0 ? ROUTES.slice(0, cap) : ROUTES;
