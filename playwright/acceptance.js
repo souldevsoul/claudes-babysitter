@@ -401,8 +401,23 @@ export const clippedControls = (page) => page.evaluate(() => {
             continue;
         const cs = getComputedStyle(el);
         const clips = cs.overflow !== "visible" || cs.textOverflow === "ellipsis" || cs.whiteSpace === "nowrap";
-        const inner = Array.from(el.querySelectorAll("*")).find((c) => getComputedStyle(c).textOverflow === "ellipsis" && c.scrollWidth > c.clientWidth + 1);
-        if (inner || clips && el.scrollWidth > el.clientWidth + 1 && (el.textContent || "").trim().length > 1)
+        /* 6.3.1 (QUOTEFIELD gallery: five panels, four collapsed, their captions faded to opacity 0): only PAINTED text
+           is judged — visible, not transparent, inside what its clipping boxes show. A collapsed panel whose caption is
+           not drawn, or a panel that overflows by its picture (not its words), has no label that fails to fit. */
+        const painted = (c) => window.__uiPainted(c) && getComputedStyle(c).visibility !== "hidden" && !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(getComputedStyle(c).color);
+        const textPast = () => {
+            const box = el.getBoundingClientRect(), bl = box.left + el.clientLeft, br = bl + el.clientWidth;
+            const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            const rng = document.createRange();
+            for (let n = w.nextNode(); n; n = w.nextNode()) {
+                if (!n.nodeValue.trim() || !painted(n.parentElement)) continue;
+                rng.selectNodeContents(n);
+                for (const q of rng.getClientRects()) if (q.width > 0 && (q.right > br + 1 || q.left < bl - 1)) return true;
+            }
+            return false;
+        };
+        const inner = Array.from(el.querySelectorAll("*")).find((c) => getComputedStyle(c).textOverflow === "ellipsis" && c.scrollWidth > c.clientWidth + 1 && painted(c));
+        if (inner || clips && el.scrollWidth > el.clientWidth + 1 && (el.textContent || "").trim().length > 1 && (getComputedStyle(el).textOverflow === "ellipsis" ? painted(el) : textPast()))
             out.push({ what: `label does not fit its control ("${(el.textContent || "").trim().slice(0, 30)}") [N6, BQA 4]`, where: window.__uiDescribe(el), selector: window.__uiSelector(el), human: window.__uiHuman(el) });
     }
     return out;
@@ -1085,6 +1100,16 @@ export const duplicateImages = (page) => page.evaluate(() => {
             continue;
         const r = img.getBoundingClientRect();
         if (r.width < 120 || r.height < 80)
+            continue;
+        /* 6.3.1 (QUOTEFIELD brief: the room photo blurred 28px behind the phone that shows it sharp): a blurred copy, or a
+           decorative alt="" copy laid behind the content (absolute, under it), is the backdrop made from the picture,
+           not the picture shown twice. A second copy a reader sees as a picture (alt text, not blurred) still counts. */
+        const backdrop = (() => {
+            for (let e = img, i = 0; e && i < 3; e = e.parentElement, i++) { const f = getComputedStyle(e).filter; const m = /blur\(([\d.]+)px\)/.exec(f || ""); if (m && parseFloat(m[1]) >= 4) return true; }
+            const cs = getComputedStyle(img);
+            return img.getAttribute("alt") === "" && /absolute|fixed/.test(cs.position) && (parseInt(cs.zIndex, 10) < 0 || img.getAttribute("aria-hidden") === "true" || cs.pointerEvents === "none" || /(^|\s)-?z-|bg|backdrop/i.test(img.className || ""));
+        })();
+        if (backdrop)
             continue;
         const src = (img.currentSrc || img.src).replace(/[?&](w|q|width|quality)=\d+/g, "");
         if (seen.has(src))

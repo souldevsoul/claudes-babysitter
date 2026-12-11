@@ -316,7 +316,9 @@ test.describe("acceptance site-wide", () => {
         if (signUp) { const s = await read(signUp); links.push(...(s?.controls || []).filter((x) => x.dest)); }
         const terms = NF.specialistTerms({ links, routes: PUBLIC, roleWords: ra.roleWords, conf: nfc });
         test.skip(!terms.length, decision("A11", "no specialist / pro terms on the site (no route or link names a role and its terms; acceptance.specialistTerms names them)"));
-        const cands = NF.specialistSignupCandidates({ routes: PUBLIC, links, roleWords: ra.roleWords, entryRe: ra.entryRe, roleAuthRoutes: ra.routes, conf: nfc });
+        const cands = NF.specialistSignupCandidates({ routes: PUBLIC, links, roleWords: ra.roleWords, entryRe: ra.entryRe, roleAuthRoutes: ra.routes, conf: nfc, terms });
+        // 6.3.1: the config names the specialist's own sign-up — the customer's sign-up is not searched for a role choice
+        const configured = (ra.routes || []).some((r) => r && typeof r === "object" && r.signUp && cands.includes(r.signUp));
         test.setTimeout(60_000 + (cands.length + 2) * 40_000);
         const out = [], tried = [];
         let checked = 0;
@@ -346,7 +348,7 @@ test.describe("acceptance site-wide", () => {
             else if (depth === 0) for (const n of r.next.slice(0, 3)) queue.push([n, 1]);
         }
         // the customer sign-up with a "who are you?" choice
-        if (signUp && !seen.has(signUp)) {
+        if (signUp && !seen.has(signUp) && !configured) {
             const r = await consent(signUp, true);
             if (r?.res.applicable) { checked++; out.push(...r.res.hard); }
         }
@@ -357,6 +359,8 @@ test.describe("acceptance site-wide", () => {
         test.skip(!on("D1"), why("D1"));
         test.setTimeout(120_000 + ROUTES.length * 10_000);
         const links = new Map();
+        const srcPage = new Map(); // 6.3.1: link path → the route of the app page whose source declares it
+        const { pageOfFile, deadLinkVerdicts } = await import("../lib/route-map.js");
         const tally = {};
         for (const route of ROUTES) {
             // 6.0.0: the links the route's page test read (after the page settled: links a client render adds count too)
@@ -392,16 +396,20 @@ test.describe("acceptance site-wide", () => {
                 const site = buildSite(ROOT, { cfg });
                 for (const l of site.links) {
                     const p = String(l.dest || l.path || "").split("#")[0].split("?")[0];
-                    if (p.startsWith("/") && !/[\[{$:]/.test(p) && !/log-?out|sign-?out|\/api\//i.test(p) && !links.has(p)) links.set(p, l.where);
+                    if (p.startsWith("/") && !/[\[{$:]/.test(p) && !/log-?out|sign-?out|\/api\//i.test(p) && !links.has(p)) { links.set(p, l.where); srcPage.set(p, pageOfFile(l.file)); }
                 }
             } catch { }
         }
         const dead = [];
-        for (const [path, from] of links) {
-            const res = await request.get(path, { maxRedirects: 5, failOnStatusCode: false }).catch(() => null);
-            if (!res || res.status() >= 400)
-                dead.push({ what: `${path} answers ${res ? res.status() : "no response"} [D1, BQA 2]`, where: `linked from ${from}` });
-        }
+        /* 6.3.1 (QUOTEFIELD: /kit and /kit/emails, a development kit page that answers 404 on production, link to each
+           other): a link declared in the source of a page that is not served on this target (404) is on no page a
+           visitor can open — it is not a dead link of this site. Noted, not reported. */
+        const status = new Map();
+        const statusOf = async (p) => { if (!status.has(p)) { const r = await request.get(p, { maxRedirects: 5, failOnStatusCode: false }).catch(() => null); status.set(p, r ? r.status() : 0); } return status.get(p); };
+        const verdict = await deadLinkVerdicts(links, srcPage, statusOf);
+        const unserved = verdict.unserved;
+        for (const d of verdict.dead) dead.push({ what: `${d.path} answers ${d.status || "no response"} [D1, BQA 2]`, where: `linked from ${d.from}` });
+        if (unserved.length) test.info().annotations.push({ type: "decision", description: `D1: ${unserved.length} link(s) declared only on pages this target does not serve (404) — not on any page a visitor opens: ${unserved.slice(0, 5).join(", ")}` });
         hard(dead);
     });
     test("D2 no pages the product does not need (/gdpr, /press, /currency …) [BQA 1]", async ({ request }) => {

@@ -1,0 +1,268 @@
+// 6.3.1 seeded harness — the QUOTEFIELD trial (production, fast profile, 2026-12-11): 26 classes of false alarm, each
+// rebuilt in the product's shape (test/fixtures/seeded/qf-pages.mjs) and each beside the true positive its fix must keep
+// firing. The pure decisions run first (no browser); the rendered half launches one Chromium (NO_BROWSER=1 skips it).
+import assert from "node:assert/strict";
+import { twoColumnRulesAcross } from "../playwright/checks/rhythm.js";
+import { sectionIntro } from "../lib/choices.js";
+import { specialistSignupCandidates } from "../lib/nav-flows.js";
+import { pageOfFile, deadLinkVerdicts } from "../lib/route-map.js";
+import { labelDrift } from "../lib/content-consistency.js";
+
+let n = 0, failed = 0;
+async function t(name, fn) { try { await fn(); n++; console.log(`  ✓ ${name}`); } catch (e) { failed++; console.error(`  ✗ ${name}\n${e.stack || e}`); } }
+
+/* ───────── pure ───────── */
+await t("2.22 site-wide: blocks of two components that place their columns differently are not one rule broken; one component two ways is", () => {
+  const heads = Array.from({ length: 13 }, (_, i) => ({ rule: 0, name: "the eyebrow", where: `head ${i}`, text: "From", comp: "DIV|grid.items-start.head" }));
+  const faq = { rule: 1, name: "the heading", where: "faq", text: "Questions", comp: "DIV|grid.faq" };
+  assert.deepEqual(twoColumnRulesAcross([{ route: "/", rules: [...heads, faq] }]), []);
+  const odd = { rule: 1, name: "the heading", where: "head odd", text: "Prices", comp: "DIV|grid.items-start.head" };
+  assert.equal(twoColumnRulesAcross([{ route: "/", rules: [...heads, faq, odd] }]).length, 1);
+  // bottom-aligned heads are their own kind
+  assert.deepEqual(twoColumnRulesAcross([{ route: "/", rules: [...heads, { rule: "bottom", name: "the last line", where: "x", text: "y", comp: "DIV|grid.items-start.head" }] }]), []);
+});
+await t("S5: section heads (beside) and an FAQ block (below) are two components; one component placing its intro two ways is the defect", () => {
+  assert.deepEqual(sectionIntro([{ place: "beside", comp: "DIV.head", where: "a" }, { place: "beside", comp: "DIV.head", where: "b" }, { place: "below", comp: "DIV.faq", where: "c" }]), []);
+  assert.equal(sectionIntro([{ place: "beside", comp: "DIV.head", where: "a" }, { place: "below", comp: "DIV.head", where: "b" }]).length, 1);
+  assert.equal(sectionIntro([{ place: "beside", where: "a" }, { place: "below", where: "b" }]).length, 1, "measurements without comp: one group, as before");
+});
+await t("A11: the config's specialist sign-up is THE specialist sign-up (not the pro's door); without config the candidates are found as before", () => {
+  const terms = [{ dest: "/specialist-terms", label: "Specialist terms" }];
+  const roleAuthRoutes = [{ role: "specialist", signIn: "/signin?as=specialist", signUp: "/signup?as=specialist" }, { role: "pro", signIn: "/signin", signUp: "/signup?as=pro" }];
+  assert.deepEqual(specialistSignupCandidates({ roleAuthRoutes, terms, conf: { specialistSignup: [] } }), ["/signup?as=specialist"]);
+  const loose = specialistSignupCandidates({ roleAuthRoutes, terms: [{ dest: "/partner-terms", label: "Partner terms" }], conf: { specialistSignup: [] } });
+  assert.ok(loose.includes("/signup?as=pro") && loose.includes("/signup?as=specialist"), JSON.stringify(loose));
+});
+await t("D1: links declared only on a page this target does not serve (a 404 dev kit) are not dead links; a link from a served page to a 404 is", async () => {
+  assert.equal(pageOfFile("src/app/(site)/kit/KitDemos.tsx"), "/kit");
+  assert.equal(pageOfFile("src/app/(site)/kit/emails/page.tsx"), "/kit/emails");
+  assert.equal(pageOfFile("src/app/(site)/jobs/[id]/page.tsx"), null);
+  assert.equal(pageOfFile("src/components/site/SiteFooter.tsx"), null);
+  const status = { "/kit": 404, "/kit/emails": 404, "/gone": 404, "/": 200, "/pricing": 200 };
+  const links = new Map([["/kit", "src/app/(site)/kit/emails/page.tsx:40"], ["/kit/emails", "src/app/(site)/kit/page.tsx:446"], ["/gone", "src/app/(site)/pricing/page.tsx:12"]]);
+  const src = new Map([["/kit", "/kit/emails"], ["/kit/emails", "/kit"], ["/gone", "/pricing"]]);
+  const v = await deadLinkVerdicts(links, src, async (p) => status[p] ?? 404);
+  assert.deepEqual(v.dead.map((d) => d.path), ["/gone"]);
+  assert.equal(v.unserved.length, 2);
+});
+await t("CT21: /signup and /signup?as=pro are two doors (two names allowed); two names for one door still fire", () => {
+  const L = (label, region, query) => ({ path: "/signup", label, region, kind: "link", where: `/ ${region}`, ...(query ? { query } : {}) });
+  const ok = labelDrift({ links: [L("Get quotes", "nav"), L("Get quotes", "nav"), L("List your business", "nav", "?as=pro")], pages: [{ path: "/signup", names: ["Sign up"] }] });
+  assert.deepEqual(ok.filter((f) => f.id === "CT21").map((f) => f.what), []);
+  const bad = labelDrift({ links: [L("Get quotes", "nav"), L("Get quotes", "nav"), L("List your business", "nav")], pages: [{ path: "/signup", names: ["Sign up"] }] });
+  assert.equal(bad.filter((f) => f.id === "CT21").length, 1);
+});
+
+/* ───────── rendered ───────── */
+if (process.env.NO_BROWSER || process.env.BABYSITTER_TEST_NO_BROWSER) { console.log("seeded-qf: rendered half skipped (NO_BROWSER)"); }
+else {
+  const { start } = await import("./fixtures/seeded/site.mjs");
+  const { chromium } = await import("@playwright/test");
+  const C = await import("../playwright/checks.js");
+  const B = await import("../playwright/checks/boxes.js");
+  const RH = await import("../playwright/checks/rhythm.js");
+  const LY = await import("../playwright/checks/layout.js");
+  const A = await import("../playwright/acceptance.js");
+  const NF = await import("../playwright/checks/nav-flows.js");
+  const LK = await import("../playwright/checks/looks.js");
+  const I = await import("../playwright/checks/invariants.js");
+  const D = await import("../lib/invariants.js");
+  const CH = await import("../playwright/checks/choices.js");
+  const DT = await import("../playwright/checks/details.js");
+  const CT = await import("../playwright/checks/content.js");
+  const site = await start();
+  const browser = await chromium.launch();
+  const mk = async (width, touch = false) => { const ctx = await browser.newContext({ viewport: { width, height: width < 768 ? 844 : 900 }, isMobile: touch, hasTouch: touch }); const page = await ctx.newPage(); await C.install(page); return { ctx, page }; };
+  try {
+    const phone = await mk(390, true), desk = await mk(1280);
+    const go = async (page, p) => { await page.goto(site.url + p, { waitUntil: "load" }); await page.waitForTimeout(120); };
+    const whats = (l) => l.map((x) => x.what);
+
+    await t("2.25: a link with a short lead-in on its line (\"Questions? support@…\", \"New here? Get quotes\") is inline (WCAG 2.5.8); a footer list link still fires", async () => {
+      await go(phone.page, "/qf-taps");
+      const r = await B.tapTargets(phone.page);
+      const all = whats([...r.hard, ...r.soft]).join("\n");
+      assert.ok(!/support@quotefield|Get quotes/.test(all), all);
+      assert.ok(/How it works/.test(all), all);
+    });
+    await t("3.5: the open menu's Close (84×36 with a 44px ::before) passes by its hit area; Currency (104×36, none) still fires", async () => {
+      await go(phone.page, "/qf-burger");
+      const r = await C.mobileMenu(phone.page);
+      const all = whats([...r.hard, ...r.soft]).join("\n");
+      assert.ok(!/"Close menu"/.test(all), all);
+      assert.ok(/"€ EUR" is a 104×36px tap target — under 44×44 px on a touch screen/.test(all), all);
+    });
+    await t("3.5 at a tablet width without touch: the message does not claim a touch screen", async () => {
+      const tab = await mk(768);
+      await go(tab.page, "/qf-burger");
+      const r = await C.mobileMenu(tab.page);
+      const all = whats(r.soft).join("\n");
+      assert.ok(/for a finger/.test(all) && !/on a touch screen/.test(all), all);
+      await tab.ctx.close();
+    });
+    await t("N12: the Close laid where the burger was answers the tap; a Close that does nothing still fires", async () => {
+      await go(phone.page, "/qf-burger");
+      const ok = await NF.burgerBehaviour(phone.page, {});
+      assert.ok(!whats(ok.hard).some((w) => /does not close the menu|no button that closes/.test(w)), JSON.stringify(ok.hard));
+      await go(phone.page, "/qf-burger-stuck");
+      const bad = await NF.burgerBehaviour(phone.page, {});
+      assert.ok(whats(bad.hard).some((w) => /does not close the menu/.test(w)), JSON.stringify(bad.hard));
+    });
+    await t("states 1.9: a <button role=combobox> in the open menu with a box-shadow ring is not a field barely visible at rest", async () => {
+      await go(phone.page, "/qf-burger");
+      await phone.page.click(".burger");
+      await phone.page.waitForTimeout(150);
+      assert.deepEqual(whats(await C.inputVisibility(phone.page)), []);
+    });
+    await t("states 1.9 (true positive kept): a bare text field with no edge still fires", async () => {
+      await phone.page.setContent(`<main style="background:#fff;padding:20px"><form><input type="text" style="border:0;background:#fff;width:200px;height:40px"></form></main>`);
+      assert.equal((await C.inputVisibility(phone.page)).length, 1);
+    });
+    await t("2.7 markers: steps side by side on one row (dots on a rail) are skipped; the same list stacked with dots 12px low fires", async () => {
+      await go(desk.page, "/qf-steps");
+      assert.deepEqual(whats(await RH.markerBadgeLevel(desk.page)), []);
+      await go(phone.page, "/qf-steps");
+      assert.ok(whats(await RH.markerBadgeLevel(phone.page)).some((w) => /list markers sit \d+px below/.test(w)));
+    });
+    await t("2.12: a value drawn as a pill, a value with a trailing decoration, end on the row edge by their boxes; a value box 9px short fires", async () => {
+      await go(desk.page, "/qf-rows");
+      assert.deepEqual(whats(await RH.keyValueRows(desk.page)), []);
+      await go(desk.page, "/qf-rows-bad");
+      assert.ok(whats(await RH.keyValueRows(desk.page)).some((w) => /Washing machine/.test(w)));
+    });
+    await t("2.22: bottom-aligned heads (items-end) line up by their last lines; a bottom-aligned head whose right column ends 40px off fires", async () => {
+      await go(desk.page, "/qf-heads");
+      const ok = await RH.twoColumnRule(desk.page);
+      assert.deepEqual(whats(ok.hard), []);
+      assert.ok(ok.rules.every((r) => r.rule === "bottom"), JSON.stringify(ok.rules));
+      await go(desk.page, "/qf-heads-bad");
+      assert.equal((await RH.twoColumnRule(desk.page)).hard.length, 1);
+    });
+    await t("2.23: groups separated by a band of another heading look are not one list; consecutive groups with one big gap fire", async () => {
+      await go(desk.page, "/qf-groups");
+      assert.deepEqual(whats(await RH.groupHeadingRhythm(desk.page)), []);
+      await go(desk.page, "/qf-groups-bad");
+      assert.ok(whats(await RH.groupHeadingRhythm(desk.page)).some((w) => /Before you hand it over/.test(w)));
+    });
+    await t("2.7/2.4: a tilted paper and a checkbox's 40px hit area are not near-miss edges; a paragraph 5px in still fires", async () => {
+      await go(desk.page, "/qf-align");
+      assert.deepEqual(whats((await LY.alignment(desk.page)).soft), []);
+      await go(desk.page, "/qf-align-bad");
+      assert.ok(whats((await LY.alignment(desk.page)).soft).some((w) => /starts 5 px right/.test(w)));
+    });
+    await t("N6: collapsed panels whose captions are not painted pass; the open panel whose caption is cut fires", async () => {
+      await go(desk.page, "/qf-gallery");
+      const got = await A.clippedControls(desk.page);
+      assert.equal(got.length, 1, JSON.stringify(got));
+      assert.ok(/Living room/.test(got[0].what));
+    });
+    await t("1.4: a caption that fades in on hover is judged once it is shown (light on a dark scrim passes); a light label on white still fails", async () => {
+      await go(desk.page, "/qf-hover");
+      const r = await C.hoverContrastDetailed(desk.page);
+      assert.ok(!r.hard.some((x) => /Dining/.test(x.where)) && !r.eye.some((x) => /Dining/.test(x.where)), JSON.stringify(r));
+      assert.ok(r.hard.some((x) => /Bad hover/.test(x.where)), JSON.stringify(r));
+    });
+    await t("1.18: a card-sized radio (lit border + accent bar) passes; a 20px tick box that only changes its border still fires", async () => {
+      await go(desk.page, "/qf-radio");
+      const got = whats(await C.checkedState(desk.page));
+      assert.equal(got.filter((w) => /only changes the border colour/.test(w)).length, 1, JSON.stringify(got));
+      const all = await C.checkedState(desk.page);
+      assert.ok(all.every((x) => !/card/.test(x.where)), JSON.stringify(all));
+    });
+    await t("D3: a blurred alt=\"\" backdrop copy is not the picture twice; two sharp copies are", async () => {
+      await go(desk.page, "/qf-d3");
+      assert.deepEqual(await A.duplicateImages(desk.page), []);
+      await go(desk.page, "/qf-d3-bad");
+      assert.equal((await A.duplicateImages(desk.page)).length, 1);
+    });
+    await t("CT8: a highlighted word's padding before a full stop is not a space; a typed space before a full stop is", async () => {
+      await go(desk.page, "/qf-ct8");
+      const r = await CT.copyFindings(desk.page, {});
+      const sp = whats(r.hard).filter((w) => /space before/.test(w));
+      assert.equal(sp.length, 1, JSON.stringify(sp));
+      assert.ok(/full stop \./.test(sp[0]) && !/house \./.test(sp[0]), sp[0]);
+    });
+    await t("1.20: \"FAQ\" typed in capitals is an acronym, not an UPPER CASE button; \"CONTACT US\" typed in capitals still differs", async () => {
+      const looks = async (routes) => { const out = []; for (const r of routes) { await go(desk.page, r); out.push(...(await LK.collectRoleLooks(desk.page, r))); } return LK.roleLookOutliers(out); };
+      const ok = await looks(["/qf-look-a", "/qf-look-b", "/qf-look-d"]);
+      assert.ok(![...ok.hard, ...ok.soft].some((x) => /UPPER CASE/.test(x.what)), JSON.stringify(ok));
+      const bad = await looks(["/qf-look-a", "/qf-look-c", "/qf-look-d"]);
+      assert.ok([...bad.hard, ...bad.soft].some((x) => /UPPER CASE/.test(x.what)), JSON.stringify(bad));
+    });
+    await t("1.3/1.16: cards that differ only in padding are one card style; another radius is another", async () => {
+      await go(desk.page, "/qf-cards");
+      assert.equal(C.variety(await C.collectSignatures(desk.page, "/qf-cards"), "card", "skin").length, 1);
+      await go(desk.page, "/qf-cards-bad");
+      assert.equal(C.variety(await C.collectSignatures(desk.page, "/qf-cards-bad"), "card", "skin").length, 2);
+    });
+    await t("R1: a header link that never lands (the URL stays) is not measured as the new page scrolled to the bottom", async () => {
+      await go(desk.page, "/qf-r1");
+      const navs = await I.scrollAfterNav(desk.page, "/qf-r1");
+      assert.ok(navs.some((x) => x.unreached), JSON.stringify(navs));
+      assert.deepEqual(navs.map((x) => D.scrollDecision(x)).filter(Boolean), []);
+      await go(desk.page, "/r1");
+      assert.ok((await I.scrollAfterNav(desk.page, "/r1")).map((x) => D.scrollDecision(x)).some(Boolean), "the /r1 true positive");
+    });
+    await t("R11: the gap is measured to the section's padding (an eyebrow's line height is not the gap); an FAQ head is not grouped with legal heads; a legal page with more padding still fires", async () => {
+      const pages = [];
+      for (const r of ["/qf-r11-terms", "/qf-r11-privacy", "/qf-r11-refund", "/qf-r11-faq"]) { await go(desk.page, r); pages.push({ route: r, template: "one shell", ...(await I.gaps(desk.page)), where: r }); }
+      assert.deepEqual(D.templateGaps(pages), []);
+      await go(desk.page, "/qf-r11-far");
+      pages.push({ route: "/qf-r11-far", template: "one shell", ...(await I.gaps(desk.page)), where: "/qf-r11-far" });
+      assert.deepEqual(D.templateGaps(pages).map((f) => f.where), ["/qf-r11-far"]);
+    });
+    await t("S5 (rendered): section heads and an FAQ block are measured as two components; one head component with its intro below fires", async () => {
+      const { sectionIntro: S5 } = await import("../lib/choices.js");
+      await go(desk.page, "/qf-s5");
+      assert.deepEqual(S5(await CH.sectionIntros(desk.page)), []);
+      await go(desk.page, "/qf-s5-bad");
+      assert.equal(S5(await CH.sectionIntros(desk.page)).length, 1);
+    });
+    await t("2.10: 2px clipped is rounding at the edge; 8px clipped fires", async () => {
+      await go(desk.page, "/qf-clip");
+      assert.deepEqual(whats(await C.escapesBox(desk.page)), []);
+      await go(desk.page, "/qf-clip-bad");
+      assert.equal((await C.escapesBox(desk.page)).length, 1);
+    });
+    await t("2.15: a dark shadow on a dark ground cut where nobody sees it passes the pixel check; a visible shadow cut on white fires", async () => {
+      await go(desk.page, "/qf-shadow");
+      const geo = await DT.shadowClipped(desk.page);
+      assert.equal(geo.hard.length, 1, "the geometry alone reports it");
+      assert.deepEqual((await DT.shadowClippedSeen(desk.page)).hard, []);
+      await go(desk.page, "/qf-shadow-bad");
+      assert.equal((await DT.shadowClippedSeen(desk.page)).hard.length, 1);
+    });
+    await t("1.6: an active panel keeps its look under the pointer; a plain button with no hover state fires", async () => {
+      await go(desk.page, "/qf-hover16");
+      const r = await LY.hoverFeedback(desk.page);
+      const all = [...r.hard, ...r.soft];
+      assert.equal(all.length, 1, JSON.stringify(all));
+      assert.ok(/Static/.test(all[0].where), all[0].where);
+    });
+    await t("3.5 aria-current: a footer sitemap link to this page is not the current nav item; a header link without aria-current fires", async () => {
+      await go(desk.page, "/qf-ac");
+      assert.equal((await C.activeNav(desk.page)).applicable, false);
+      await go(desk.page, "/qf-ac-header");
+      const a = await C.activeNav(desk.page);
+      assert.equal(a.applicable && a.ok, false);
+    });
+    await t("R2: the cookie notice (a dialog with a policy link) is not a menu; a burger dialog that does not light this page fires", async () => {
+      await go(desk.page, "/qf-r2");
+      assert.deepEqual(D.litDecision("/qf-r2", await I.menuItems(desk.page)), []);
+      await go(desk.page, "/qf-r2-burger");
+      assert.equal(D.litDecision("/qf-r2-burger", await I.menuItems(desk.page)).length, 1);
+    });
+    await t("CT21 (rendered): ?as= is kept with the link, utm_ is not", async () => {
+      await go(desk.page, "/qf-doors");
+      const copy = await CT.collectCopy(desk.page);
+      const q = copy.links.filter((l) => l.path === "/signup").map((l) => l.query || "");
+      assert.ok(q.includes("?as=pro") && q.filter((x) => x === "").length >= 2, JSON.stringify(q));
+    });
+    await phone.ctx.close(); await desk.ctx.close();
+  } finally {
+    await browser.close();
+    site.close();
+  }
+}
+if (failed) { console.error(`seeded-qf: ${failed} failed`); process.exit(1); }
+console.log(`seeded-qf: ${n} cases passed`);

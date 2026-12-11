@@ -77,12 +77,71 @@ export const shadowClipped = (page) => page.evaluate(() => {
     const sig = [list === hard, el.tagName, typeof el.className === "string" ? el.className : "", cut.map((c) => c.side).join()].join("|");
     const g = groups.get(sig);
     if (g) { g.count++; continue; }
-    const f = { what: `its shadow is cut off at the ${cut.map((c) => `${c.side} (${c.px}px of it)`).join(", ")} by ${W.__uiDescribe(clipper).split(" > ").slice(-1)[0]}, which clips (overflow hidden) — while it shows on the ${shown.join(", ")}. Give the clipping box room for the shadow (padding), drop its overflow-hidden, or use a shadow that fits`, where: W.__uiDescribe(el), selector: W.__uiSelector(el), human: W.__uiHuman(el) };
+    const worstSide = cut.slice().sort((a, b) => b.px - a.px)[0].side;
+    const f = { what: `its shadow is cut off at the ${cut.map((c) => `${c.side} (${c.px}px of it)`).join(", ")} by ${W.__uiDescribe(clipper).split(" > ").slice(-1)[0]}, which clips (overflow hidden) — while it shows on the ${shown.join(", ")}. Give the clipping box room for the shadow (padding), drop its overflow-hidden, or use a shadow that fits`, where: W.__uiDescribe(el), selector: W.__uiSelector(el), human: W.__uiHuman(el), _cut: { side: worstSide, clip: W.__uiSelector(clipper) } };
     groups.set(sig, { count: 1, f, list });
   }
   for (const { count, f, list } of groups.values()) list.push(count > 1 ? { ...f, what: `${f.what} (and ${count - 1} more like it)` } : f);
   return { hard, eye };
 });
+
+/**
+ * 2.15 confirmed against the pixels (6.3.1, QUOTEFIELD brief: a dark shadow on a dark ground, "cut off" by 30px where
+ * nobody can see a shadow at all). The geometry says where a shadow WOULD be cut; whether a cut shows is a question
+ * for the screen: the band just inside the clipping edge is captured with the shadow and without it. When the two are
+ * the same, the shadow has faded into the ground before the edge — nothing visible is cut, no finding. When the
+ * pixels cannot be read (off screen, covered), the geometry's finding stands. → { hard, eye }
+ */
+export async function shadowClippedSeen(page) {
+  const { hard, eye } = await shadowClipped(page);
+  const out = [];
+  for (const f of hard) {
+    const cut = f._cut;
+    delete f._cut;
+    if (!cut || !f.selector) { out.push(f); continue; }
+    let seen = null;
+    try {
+      const geo = await page.evaluate(({ sel, clip, side }) => {
+        const el = document.querySelector(sel), c = document.querySelector(clip);
+        if (!el || !c) return null;
+        el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        const r = el.getBoundingClientRect(), b = c.getBoundingClientRect(), cs = getComputedStyle(c);
+        const inner = { l: b.left + parseFloat(cs.borderLeftWidth), r: b.right - parseFloat(cs.borderRightWidth), t: b.top + parseFloat(cs.borderTopWidth), b: b.bottom - parseFloat(cs.borderBottomWidth) };
+        const band = 6;
+        const g = side === "bottom" ? { x: Math.max(r.left, inner.l), y: inner.b - band, w: Math.min(r.right, inner.r) - Math.max(r.left, inner.l), h: band }
+          : side === "top" ? { x: Math.max(r.left, inner.l), y: inner.t, w: Math.min(r.right, inner.r) - Math.max(r.left, inner.l), h: band }
+          : side === "right" ? { x: inner.r - band, y: Math.max(r.top, inner.t), w: band, h: Math.min(r.bottom, inner.b) - Math.max(r.top, inner.t) }
+          : { x: inner.l, y: Math.max(r.top, inner.t), w: band, h: Math.min(r.bottom, inner.b) - Math.max(r.top, inner.t) };
+        if (g.w < 4 || g.h < 4 || g.x < 0 || g.y < 0 || g.x + g.w > innerWidth || g.y + g.h > innerHeight) return null;
+        // fixed layers (a cookie card, a sticky bar) out of the way for the two shots
+        for (const e of document.querySelectorAll("body *")) { const p = getComputedStyle(e).position; if ((p === "fixed" || p === "sticky") && !e.contains(el)) { e.setAttribute("data-bs-215", e.style.visibility || "-"); e.style.visibility = "hidden"; } }
+        return g;
+      }, { sel: f.selector, ...cut });
+      if (geo) {
+        const shot = () => page.screenshot({ clip: { x: geo.x, y: geo.y, width: geo.w, height: geo.h }, scale: "css", animations: "disabled" }).then((b) => b.toString("base64"));
+        const withShadow = await shot();
+        await page.evaluate((sel) => { const el = document.querySelector(sel); if (el) { el.setAttribute("data-bs-215s", el.style.boxShadow || "-"); el.style.setProperty("box-shadow", "none", "important"); } }, f.selector);
+        const without = await shot();
+        seen = await page.evaluate(async ({ a, b }) => {
+          const A = await window.__uiDecode(a), B = await window.__uiDecode(b);
+          if (A.width !== B.width || A.height !== B.height) return true;
+          let diff = 0; const n = A.width * A.height;
+          for (let i = 0; i < A.data.length; i += 4) if (Math.abs(A.data[i] - B.data[i]) + Math.abs(A.data[i + 1] - B.data[i + 1]) + Math.abs(A.data[i + 2] - B.data[i + 2]) >= 30) diff++;
+          return diff >= Math.max(4, n * 0.1);
+        }, { a: withShadow, b: without });
+      }
+    } catch { seen = null; }
+    await page.evaluate(() => {
+      for (const e of document.querySelectorAll("[data-bs-215]")) { const v = e.getAttribute("data-bs-215"); e.style.visibility = v === "-" ? "" : v; e.removeAttribute("data-bs-215"); }
+      for (const e of document.querySelectorAll("[data-bs-215s]")) { const v = e.getAttribute("data-bs-215s"); e.style.removeProperty("box-shadow"); if (v !== "-") e.style.boxShadow = v; e.removeAttribute("data-bs-215s"); }
+    }).catch(() => { });
+    if (seen === false) continue; // the pixels show no shadow at the cut: nothing visible is cut
+    out.push(f);
+  }
+  for (const f of eye) delete f._cut;
+  await page.evaluate(() => window.scrollTo(0, 0)).catch(() => { });
+  return { hard: out, eye };
+}
 
 /**
  * 2.16 — a pinned panel (position sticky with a `top`, or fixed) holds a scroll box whose content overflows, and the

@@ -58,7 +58,8 @@ export function registerRoutes() {
             });
             test("2.15 a shadow is not cut off by a box that clips [P16]", async ({ page }) => {
                 await open(page, r);
-                const { hard: list, eye } = await details.shadowClipped(page);
+                // 6.3.1: confirmed against the pixels (a cut nobody can see is not a finding)
+                const { hard: list, eye } = await details.shadowClippedSeen(page);
                 if (eye.length)
                     test.info().annotations.push({ type: "check by eye", description: fmt(eye) });
                 hard(list);

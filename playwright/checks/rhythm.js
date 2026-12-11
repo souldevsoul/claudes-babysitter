@@ -320,6 +320,11 @@ export async function markerBadgeLevel(page) {
     // (a) markers in repeated list items
     for (const p of Array.from(document.querySelectorAll("ol, ul, [role=list], div, section"))) {
       for (const items of R.runs(p, 3)) {
+        /* 6.3.1 (QUOTEFIELD price route at 1440): steps laid out side by side on ONE row, a dot on a rail above each
+           step's text, are a timeline across the page — the marker is the stop on the rail, not a bullet beside the
+           first line. Only a stacked list (each item under the one before) has markers that belong on a line. */
+        const ib = items.map((it) => it.getBoundingClientRect());
+        if (ib.every((b, i) => i === 0 || (Math.abs(b.top - ib[0].top) < 4 && b.left >= ib[i - 1].right - 2))) continue;
         const offs = [];
         let mk0 = null;
         for (const it of items) {
@@ -548,7 +553,15 @@ export async function keyValueRows(page) {
         const vi = R.inkRects(value), li = R.inkRects(label);
         if (!vi.length || !li.length) return null;
         const rb = r.getBoundingClientRect(), rs = R.cs(r);
-        return { r, label, value, flush: Math.abs(Math.max(...vi.map((x) => x.right)) - (rb.right - parseFloat(rs.paddingRight))) <= 3, right: Math.max(...vi.map((x) => x.right)), leader: ks.length > 2 && ks.slice(1, -1).some((k) => !(k.innerText || "").trim()), lines: R.linesOf(li).length, lt };
+        /* 6.3.1 (QUOTEFIELD quote rows): the value's edge is its BOX when the box hugs what it shows — a value drawn as
+           a pill (its own fill and padding) ends where the pill ends, and a value followed by a decoration (an animated
+           "…" after "A person is on the register") ends after it. Its last glyph is 7px further in, and the rows were
+           reported as breaking the pattern though every value box ended on one line. A value box that runs across the
+           row (block, text-align right, or stretched) is still measured by its glyphs. */
+        const vb = value.getBoundingClientRect(), inner = rb.width - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight);
+        const hugs = vb.width <= inner * 0.8;
+        const right = hugs ? vb.right : Math.max(...vi.map((x) => x.right));
+        return { r, label, value, flush: Math.abs(right - (rb.right - parseFloat(rs.paddingRight))) <= 3, right, leader: ks.length > 2 && ks.slice(1, -1).some((k) => !(k.innerText || "").trim()), lines: R.linesOf(li).length, lt };
       });
       if (parts.some((x) => !x)) continue;
       const bs = rows.map((r) => r.getBoundingClientRect());
@@ -624,16 +637,29 @@ export async function twoColumnRule(page) {
       const [left, right] = ks;
       if (!(left.innerText || "").trim() || (right.innerText || "").trim().length < 3) continue;
       if (/center/.test(R.cs(b).alignItems) || /center/.test(R.cs(right).alignSelf)) continue;
+      /* 6.3.1 (QUOTEFIELD section heads, legal page heads): a block that aligns its columns at the END (items-end,
+         align-self: end) puts the right column's last line on the left one's last line — the top of the right column
+         lands wherever its height puts it. Compared by its bottom edge (ink to ink), it is one rule of its own. */
+      if (/end/.test(R.cs(b).alignItems) || /end/.test(R.cs(right).alignSelf)) {
+        const lastInk = (el) => { const rs = R.inkRects(el); return rs.length ? Math.max(...rs.map((x) => x.bottom)) : null; };
+        const lb = lastInk(left), rb2 = lastInk(right);
+        if (lb === null || rb2 === null) continue;
+        const d = rb2 - lb;
+        const lt = (left.innerText || "").trim().split("\n")[0].slice(0, 30);
+        if (Math.abs(d) <= 6) rules.push({ rule: "bottom", name: "the last line", where: window.__uiDescribe(b), text: lt, comp: R.sig(b) });
+        else if (Math.abs(d) > 12) hard.push(R.f(right, `the right column ends ${Math.round(Math.abs(d))}px ${d < 0 ? "above" : "below"} the last line of the left one ("${lt}") though the block aligns them at the bottom (align-items: end): it lines up with nothing — end both columns on one line [2.22]`));
+        continue;
+      }
       // two cards side by side: their boxes line up or they do not; the text inside the left card is not the measure
       if (R.painted(left) && R.painted(right)) {
         const d = Rt.top - L0.top;
-        if (Math.abs(d) <= 6) { rules.push({ rule: "box", name: "the box top", where: window.__uiDescribe(b), text: (left.innerText || "").trim().split("\n")[0].slice(0, 30) }); continue; }
+        if (Math.abs(d) <= 6) { rules.push({ rule: "box", name: "the box top", where: window.__uiDescribe(b), text: (left.innerText || "").trim().split("\n")[0].slice(0, 30), comp: R.sig(b) }); continue; }
       }
       // 5.6.0: a card on the left beside a column of cards (an unpainted list whose first child is a card): the left box
       // and the first card on the right are the two edges that line up
       if (R.painted(left) && !R.painted(right)) {
         let first = right; while (first && !R.painted(first) && R.kids(first).length) first = R.kids(first)[0];
-        if (first && first !== right && R.painted(first) && Math.abs(first.getBoundingClientRect().top - L0.top) <= 6) { rules.push({ rule: "box", name: "the box top", where: window.__uiDescribe(b), text: (left.innerText || "").trim().split("\n")[0].slice(0, 30) }); continue; }
+        if (first && first !== right && R.painted(first) && Math.abs(first.getBoundingClientRect().top - L0.top) <= 6) { rules.push({ rule: "box", name: "the box top", where: window.__uiDescribe(b), text: (left.innerText || "").trim().split("\n")[0].slice(0, 30), comp: R.sig(b) }); continue; }
       }
       let col = left; while (R.kids(col).length === 1) col = R.kids(col)[0];
       // box to box, ink to ink: a left item that is a painted box (a card) is placed by its box top, like the right column
@@ -655,7 +681,7 @@ export async function twoColumnRule(page) {
       const top = firstBox ?? ink.top;
       const near = anchors.map((a, i) => ({ i, d: top - a })).sort((x, y) => Math.abs(x.d) - Math.abs(y.d))[0];
       const rule = Math.abs(near.d) <= 6 ? near.i : null;
-      if (rule !== null) rules.push({ rule, name: NAMES[rule] || `line ${rule + 1}`, where: window.__uiDescribe(b), text: (left.innerText || "").trim().split("\n")[0].slice(0, 30) });
+      if (rule !== null) rules.push({ rule, name: NAMES[rule] || `line ${rule + 1}`, where: window.__uiDescribe(b), text: (left.innerText || "").trim().split("\n")[0].slice(0, 30), comp: R.sig(b) });
       else if (Math.abs(near.d) > 12) hard.push(R.f(right, `the right column starts ${Math.round(Math.abs(near.d))}px ${near.d < 0 ? "above" : "below"} ${NAMES[near.i] || "a line"} of the left one ("${(left.innerText || "").trim().split("\n")[0].slice(0, 30)}"): it lines up with nothing — start it on the eyebrow or the heading line, the same in every two-column block [2.22]`));
     }
     return { hard, rules };
@@ -664,11 +690,20 @@ export async function twoColumnRule(page) {
 /** 2.22 site-wide / page-wide: more than one rule among the two-column blocks. [{ route, rules }] → findings */
 export function twoColumnRulesAcross(list) {
   // two cards whose boxes line up ("box") are a different kind of block: not compared with text columns
-  const all = list.flatMap((x) => x.rules.filter((r) => r.rule !== "box").map((r) => ({ ...r, route: x.route })));
-  const by = new Map(); for (const r of all) { if (!by.has(r.rule)) by.set(r.rule, []); by.get(r.rule).push(r); }
-  if (by.size < 2) return [];
-  const [main] = [...by].sort((a, b) => b[1].length - a[1].length)[0];
-  return all.filter((r) => r.rule !== main).map((r) => ({ what: `two-column blocks follow different rules: here the right column starts on ${r.name} ("${r.text}"), in ${by.get(main).length} other block(s) on ${by.get(main)[0].name} (e.g. ${by.get(main)[0].route} "${by.get(main)[0].text}") — one rule for every two-column block [2.22]`, where: `${r.route} ${r.where}` }));
+  // 6.3.1 (QUOTEFIELD: an FAQ block — heading column beside an accordion — was compared with the section heads, a
+  // component of another shape): blocks are compared WITHIN ONE COMPONENT (the block's tag and classes, `comp`); two
+  // components that place their columns differently are two designs, not one rule broken. Rules measured before
+  // 6.3.1 (no comp) stay one group. A bottom-aligned block ("bottom") is its own kind, like two cards ("box").
+  const all = list.flatMap((x) => x.rules.filter((r) => r.rule !== "box" && r.rule !== "bottom").map((r) => ({ ...r, route: x.route })));
+  const comps = new Map(); for (const r of all) { const k = r.comp || ""; if (!comps.has(k)) comps.set(k, []); comps.get(k).push(r); }
+  const out = [];
+  for (const group of comps.values()) {
+    const by = new Map(); for (const r of group) { if (!by.has(r.rule)) by.set(r.rule, []); by.get(r.rule).push(r); }
+    if (by.size < 2) continue;
+    const [main] = [...by].sort((a, b) => b[1].length - a[1].length)[0];
+    out.push(...group.filter((r) => r.rule !== main).map((r) => ({ what: `two-column blocks follow different rules: here the right column starts on ${r.name} ("${r.text}"), in ${by.get(main).length} other block(s) of the same component on ${by.get(main)[0].name} (e.g. ${by.get(main)[0].route} "${by.get(main)[0].text}") — one rule for every two-column block [2.22]`, where: `${r.route} ${r.where}` })));
+  }
+  return out;
 }
 
 /** 2.23 — the items of one list / one row keep one rhythm: no single gap far larger than the rest, a row's gaps and insets even. */
@@ -739,7 +774,18 @@ export async function groupHeadingRhythm(page) {
         if (series.length >= 3) {
           const p = series[0].p;
           const groups = series.map((s) => childOf(p, s.h));
-          if (groups.every(Boolean) && new Set(groups).size === groups.length) {
+          /* 6.3.1 (QUOTEFIELD home / pricing: "Before you hand it over" 720px under the group before it): groups are the
+             items of ONE list only when they follow each other — a section with no heading of this look (a dark band
+             with a bigger h2, a CTA strip) between two of them ends the list; the space across it is not a gap
+             between groups. Only consecutive siblings are compared. */
+          const nextVis = (g) => { let x = g.nextElementSibling; while (x && !R.vis(x)) x = x.nextElementSibling; return x; };
+          // split into runs of consecutive siblings; each run of 3+ is a list of its own
+          const runs = [];
+          if (groups.every(Boolean) && new Set(groups).size === groups.length) for (let i = 0; i < groups.length; i++) { if (i && nextVis(groups[i - 1]) === groups[i]) runs[runs.length - 1].push(i); else runs.push([i]); }
+          for (const run of runs.filter((x) => x.length >= 3)) {
+          const sub = run.map((i) => series[i]), groups2 = run.map((i) => groups[i]);
+          ((series, groups) => {
+          if (true) {
             const ex = groups.map(extent);
             if (ex.every(Boolean)) {
               const bs = groups.map((g) => g.getBoundingClientRect());
@@ -754,6 +800,8 @@ export async function groupHeadingRhythm(page) {
                 }
               }
             }
+          }
+          })(sub, groups2);
           }
         }
         series = [];
