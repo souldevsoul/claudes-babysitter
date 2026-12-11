@@ -12,7 +12,7 @@ import * as fm from "./checks/forms.js";
 import { roleDoors } from "./checks/role-auth.js";
 import { roleAuthConfig } from "../lib/role-auth.js";
 import { loadConfig, loadRoutes, STORAGE, ROOT, storageFor, authTag } from "./project.js";
-import { scope, config, setup, decision, noteDecision } from "./skip.js";
+import { scope, config, setup, decision, noteDecision, noSignedIn } from "./skip.js";
 import { cfg, acc, F, ROUTES, PUBLIC, AUTH, SIGNED_STORE, SIGNED_IN, ZERO, STRICT, on, why, SIGN_IN, SIGN_UP, AUTH_PAGES, fmt, report, open, ctxFor, desktopOnce, registerRoutes } from "./suites/forms.js";
 test.use({ serviceWorkers: "block" });
 // the checks of every route (playwright/suites/forms.js): their own tests in the classic engine; in the page engine
@@ -138,7 +138,7 @@ test.describe("forms site-wide", () => {
         report(out, "FM9");
     });
     test.describe("signed in", () => {
-        test.skip(!SIGNED_IN, setup("FM7/FM10", "no signed-in storage — run `babysitter prepare` with LOGIN_EMAIL / LOGIN_PASSWORD"));
+        test.skip(!SIGNED_IN, noSignedIn("FM7/FM10"));
         test.use({ storageState: SIGNED_STORE });
         const settings = () => [...new Set([acc.auth.settings, ...AUTH.map((r) => r.path).filter((p) => /setting|security|account|profile|password/i.test(p))].filter(Boolean))];
         test("FM7 change password rejects the current password as the new one, and asks twice [pw-change ×29]", async ({ page }) => {

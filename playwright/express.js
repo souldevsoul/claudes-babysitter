@@ -80,7 +80,13 @@ const ruleKey = (file, title) => `${file}|${title}`;
 const HOVERS = [/^1\.4 button label stays readable on hover/, /^1\.9 keyboard focus/, /^6\.9 a focused field/, /^H1 /, /^H2 /];
 const NAVIGATES = [/^states/, /^3\.8 in-app/, /^4\.5\/J1\/D4/, /^J2 /, /^3\.5 the current nav item/, /^i18n /, /^CT11/];
 const actTier = (title) => (HOVERS.some((r) => r.test(title)) ? 1.6 : NAVIGATES.some((r) => r.test(title)) ? 2.2 : 2);
+// 6.3.1: the checks OF the cookie card run with it shown, before the card is closed for the rest (consentOnce)
+const COOKIE_RULES = [/^4\.6 /, /^6\.12 overlays that appear by themselves/];
 function phaseOf(file, rule) {
+  const ph = phaseOf0(file, rule);
+  return ph >= 1.5 && ph < 3 && COOKIE_RULES.some((r) => r.test(rule.title)) ? 1.5 : ph;
+}
+function phaseOf0(file, rule) {
   if (rule.synthetic) return rule.synthetic === "snapshot" ? -1 : 2.5;
   const p = profile()[ruleKey(file, rule.title)];
   if (p?.own) return 3;
@@ -652,7 +658,10 @@ function FINGERPRINT() {
       for (const a of n.attributes) dom.u(` ${a.name}=${a.value}`);
       if (n.scrollTop || n.scrollLeft) scroll.u(`${n.tagName}:${n.scrollTop},${n.scrollLeft}`);
       if (n.tagName === "INPUT" || n.tagName === "TEXTAREA" || n.tagName === "SELECT") form.u(`${n.value}|${n.checked}|${n.indeterminate}|${n.selectedIndex}`);
-      if (n.tagName === "IMG") media.u(`${n.complete}|${n.naturalWidth}x${n.naturalHeight}|${n.currentSrc}`);
+      // 6.3.1: which file an image shows, not whether its download finished — a lazy image completing after the pristine
+      // print (QUOTEFIELD /privacy: "changed: media" after 6.10, a 32 s reload for "3.3 exactly one h1") is the page
+      // loading, not a check changing it
+      if (n.tagName === "IMG") media.u(`${n.currentSrc}`);
       if (n.tagName === "DETAILS") form.u(`d${n.open}`);
       if (n.shadowRoot) walk(n.shadowRoot);
       walk(n);
@@ -820,6 +829,11 @@ const PRINT = [/^states/, /^1\.2\/5\.2 dropdowns/, /^6\.12 dropdowns, menus/, /^
 // 6.1.1: sampled per page frame on a few representative routes (see gate)
 const FRAMED = [/^states/, /^3\.8 in-app links/];
 const ENG = (() => { try { return loadConfig().engine || {}; } catch { return {}; } })();
+// 6.3.1: the time the checks that act on ONE page may take together (fast profile: 180 s; engine.routeBudget in seconds,
+// BABYSITTER_ROUTE_BUDGET_S; 0 = none). QUOTEFIELD's home page took 241 + 94 + 196 s over three widths. The walkers keep
+// their own budgets (states 60 s, 3.8 30 s, R1 30 s); this is the backstop: what it cuts is a scope skip named "cut",
+// listed in the page's steps and in the run summary — never silently dropped.
+const routeBudgetMs = () => { const v = process.env.BABYSITTER_ROUTE_BUDGET_S ?? ENG.routeBudget ?? (isFast() ? 180 : 0); return Math.max(0, Number(v) || 0) * 1000; };
 let WIDEST;
 const widest = () => (WIDEST ??= (() => { try { const v = viewports(loadConfig()); return v.slice().sort((a, b) => b.width - a.width)[0]?.name || null; } catch { return null; } })());
 const ruleId = (title) => String(title).split(" ")[0];
@@ -834,6 +848,10 @@ function gate(rule, real, shared) {
   }
   // 6.2.0 fast profile: an interactive check runs on its page frame's representative route and on the routes the
   // change reaches; elsewhere it is a by-design scope skip naming where it ran (lib/run-profile.js)
+  if (shared.budgetUntil && rule.phase >= 1.5 && Date.now() > shared.budgetUntil) {
+    (shared.cut ||= []).push(ruleId(title));
+    return because("scope", ruleId(title), `cut: the ${Math.round(routeBudgetMs() / 1000)} s budget of the checks that act on ${shared.route?.path || "this page"} at this width ran out (engine.routeBudget) — not run here`);
+  }
   const F = isFast() && shared.fast ? shared.fast : null;
   if (F && !F.rep && !F.affected && isInteractive(title)) return fastSkipText({ id: ruleId(title), frameLabel: shared.fp?.fastGroupLabel || shared.fp?.frameLabel || shared.fp?.frame || "?", owner: F.owner, who: F.who });
   if (ENG.dedupe === false || !shared.fp) return null;
@@ -1013,6 +1031,8 @@ async function runPhase(C, pick = () => true) {
   for (const rule of C.rules) {
     if (C.done.has(rule) || !pick(rule)) continue;
     C.done.add(rule);
+    if (rule.phase >= 1.5 && !rule.synthetic && !C.shared.budgetUntil && routeBudgetMs()) C.shared.budgetUntil = Date.now() + routeBudgetMs();
+    if (rule.phase >= 1.5 && !rule.synthetic && !COOKIE_RULES.some((r) => r.test(rule.title)) && !C.consent) C.consent = await consentOnce(S, C);
     // tabs mode: an acting check runs with its page in front (hover, focus and animations are those of a visible tab)
     if (TABS > 1 && C.front && rule.phase >= 1.5) await S.slot?.page?.bringToFront?.().catch(() => { });
     const prof = profile()[ruleKey(info.titlePath[0], rule.title)];
@@ -1029,10 +1049,28 @@ async function runPhase(C, pick = () => true) {
     C.out.push(rec);
   }
 }
+/**
+ * 6.3.1: before the first check that acts on the page, the cookie card is closed once per page context with the
+ * product's own most private choice (checks.dismissCookieCard: reject / only necessary / close; never accept). The
+ * choice is stored the way the product stores it (cookie or storage), so the page is reloaded once and later loads of
+ * the context open without the card. BABYSITTER_KEEP_COOKIE_CARD=1 keeps it. Recorded in the container's steps.
+ */
+async function consentOnce(S, C) {
+  if (process.env.BABYSITTER_KEEP_COOKIE_CARD === "1") return { skipped: true };
+  const s = S.slot;
+  if (!s || s.kind !== "page" || !s.page || s.page.isClosed()) return null; // no page yet: tried again at the next acting check
+  const t0 = Date.now();
+  const { dismissCookieCard } = await import("./checks.js");
+  const got = await dismissCookieCard(s.page).catch(() => null);
+  if (got && got.kind) S.markDirty(`cookie card closed with "${got.label}"`);
+  C.synth.push({ title: got ? (got.kind ? `cookie card closed before the interactive checks: "${got.label}" (${got.kind}; never "accept")${got.closed ? "" : " — it stayed open"}` : `cookie card kept: no reject / close / plain OK control on it (accept is never pressed)`) : "no cookie card", ms: Date.now() - t0, status: "passed", error: null });
+  return got || { none: true };
+}
 /** Closes the container, attaches its results; → the checks that failed. */
 async function closeContainer(C) {
   const { S, info, group, containerId, out, synth } = C;
   if (!C.closed) { C.closed = true; await S.closeSlot(); }
+  if (C.shared?.cut?.length) synth.push({ title: `time budget: ${C.shared.cut.length} check(s) that act on the page cut (${C.shared.cut.join(", ")})`, ms: 0, status: "passed", error: null });
   // the checks are reported in their own order (as the page test without tabs would have)
   out.sort((a, b) => C.rules.findIndex((r) => r.title === a.title) - C.rules.findIndex((r) => r.title === b.title));
   const stats = { loads: S.loads, loadMs: S.loadMs, resets: S.resets, rules: out.length, cached: out.filter((r) => r.cached).length, own: out.filter((r) => r.served === "own page").length, ms: Date.now() - C.t0, steps: synth, ...(TABS > 1 ? { tabs: TABS } : {}) };

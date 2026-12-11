@@ -60,7 +60,7 @@ export async function scrollSettled(page, { quiet = 150, max = 2000 } = {}) {
  * navigations, not 2N. Measured after scrolling has settled (a smooth scroll read mid-way was a false alarm).
  * Returns the navigations, and `capped` / `others` entries for what was left out.
  */
-export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 3, maxLinks = 8, take = null } = {}) {
+export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 3, maxLinks = 8, take = null, deadline = 0 } = {}) {
   const out = [];
   const base = page.url();
   const header = () => page.evaluate(() => { const h = document.querySelector("header"); if (!h) return 0; const cs = getComputedStyle(h); return /sticky|fixed/.test(cs.position) ? h.getBoundingClientRect().bottom : 0; });
@@ -84,7 +84,10 @@ export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 
   if (take && mine.length < links.length) out.push({ others: links.length - mine.length });
   if (mine.length > maxLinks) out.push({ capped: mine.slice(maxLinks).map((l) => l.href) });
   let at = base;
+  const late = [];
   for (const link of mine.slice(0, maxLinks)) {
+    // 6.3.1: a time budget (invariants.r1Budget): what it cuts is listed, as the link cap's are
+    if (deadline && Date.now() > deadline) { late.push(link.href); continue; }
     try {
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       await scrollSettled(page, { quiet: 100, max: 1000 });
@@ -145,6 +148,7 @@ export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 
     } catch (e) { out.push({ error: String(e) }); }
     await page.goto(base, { waitUntil: "domcontentloaded" }).catch(() => { });
   }
+  if (late.length) out.push({ capped: late, budget: true });
   return out;
 }
 

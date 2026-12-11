@@ -401,15 +401,16 @@ if (!cfg.baseURL) console.log("  • Set baseURL in babysitter.config.json (or p
 if (!cfg.devServer) console.log("  • Set devServer (or pass --dev-url http://localhost:3000) to let the Stop hook check rendered contrast, rows and overflow while generating.");
 // theme contrast + fingerprint registry
 const { checkContrast, fingerprint } = await import(join(TOOL, "lib/theme.js"));
-const { lookalikes, register, DEFAULT_REGISTRY, projectName } = await import(join(TOOL, "lib/registry.js"));
+const { lookalikes, register, registryFor, projectName } = await import(join(TOOL, "lib/registry.js"));
+const REG = registryFor(repo, cfg);
 const low = checkContrast(repo, { aliases: cfg.contrastTokens || {} }).filter((r) => !r.ok);
 for (const r of low) console.log(`  • ${r.required ? "CONTRAST (blocks UI edits)" : "contrast (warning)"}: ${r.label}, ${r.scheme} theme = ${r.ratio}:1 (needs ${r.min}).`);
 const fp = fingerprint(repo);
 const projName = projectName(repo, cfg);
-const twins = await lookalikes(projName, fp, { where: cfg.registry || DEFAULT_REGISTRY });
+const twins = await lookalikes(projName, fp, { where: REG });
 for (const t of twins.slice(0, 3)) console.log(`  • LOOK-ALIKE: theme is ${Math.round(t.score * 100)}% similar to "${t.project}". Change the accent hue, type pairing or radius.`);
-await register(projName, fp, cfg.registry || DEFAULT_REGISTRY);
-console.log(`  • Registered theme fingerprint #${fp.hash} for "${projName}" in ${cfg.registry || DEFAULT_REGISTRY}.`);
+await register(projName, fp, REG);
+console.log(`  • Registered theme fingerprint #${fp.hash} for "${projName}" in ${REG}.`);
 console.log(problems.length
   ? `  • Existing code: ${problems.length} problem(s) — ${Object.entries(byRule).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([r, n]) => `${r} ${n}`).join(", ")}.\n    The hooks only block NEW problems on changed lines; this debt is listed for information.`
   : "  • Existing code: clean.");

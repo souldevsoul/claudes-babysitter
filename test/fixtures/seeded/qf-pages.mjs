@@ -140,6 +140,17 @@ const taps = doc(`<p>Body.</p><footer><p class="sm">Questions? <a href="mailto:s
 
 const doors = doc(`<p><a href="/signup">Get quotes</a> <a href="/signup?as=pro">List your business</a> <a href="/signup?utm_source=x">Get quotes</a></p>`, { header: '<header><nav><a href="/signup">Get quotes</a> <a href="/signup?as=pro">List your business</a></nav></header>' });
 
+
+// 6.4 effective size: a dial whose 12 px labels draw at ~7 px (viewBox 570 wide, drawn 330 wide); one sized for its width
+const dial = (w) => doc(`<svg viewBox="0 0 570 380" style="width:${w}px;display:block" role="img" aria-label="A 72-hour dial"><circle cx="285" cy="190" r="150" fill="none" stroke="#999"/><text x="285" y="190" text-anchor="middle" font-size="12">24 h</text><text x="285" y="210" text-anchor="middle" font-size="12" style="opacity:0">hidden label</text></svg>
+  <p style="font-size:14px;transform:scale(.6);transform-origin:left">A scaled-down caption, 14px in CSS</p><p>A normal paragraph.</p>`);
+// CO1: placeholder company details in the footer and on the contact page; a real one
+const company = (real) => doc(`<h1>Contact</h1><p>${real ? "Quotefield Ltd, 10 Market Street, Leeds LS1 6DT. Company number 14839276." : "New Company 1, New Address 1. Company number 000000000."}</p>`, { header: "", head: "" }) .replace("</main>", `</main><footer><p>© 2026 ${real ? "Quotefield Ltd · Company number 14839276" : "New Company 1 · New Address 1 · Company number 000000000"}</p></footer>`);
+// the cookie card (QUOTEFIELD consent-banner): Reject all / Accept all / Manage; a notice with OK only; a card with Accept only
+const cookie = (kind) => doc(`<p>Page.</p><div role="dialog" aria-label="Cookie preferences" class="cc" style="position:fixed;bottom:16px;left:16px;width:340px;background:#fff;border:1px solid #ccc;padding:16px">
+  <p>We use cookies.</p>${kind === "choice" ? '<button class="m">Manage</button><button class="r">Reject all</button><button class="a">Accept all</button>' : kind === "notice" ? '<button class="o">OK</button>' : '<button class="a">Accept</button>'}</div>
+  <script>for(const b of document.querySelectorAll(".cc button"))b.onclick=()=>{if(!b.classList.contains("m")){window.__choice=b.textContent;document.querySelector(".cc").remove()}}</script>`);
+
 export const QF_PAGES = {
   "/qf-burger": burger(), "/qf-burger-stuck": burger({ closes: false }),
   "/qf-steps": steps(26),
@@ -165,4 +176,7 @@ export const QF_PAGES = {
   "/qf-r2": r2Cookie, "/qf-r2-burger": r2Burger,
   "/qf-taps": taps,
   "/qf-doors": doors,
+  "/qf-dial": dial(330), "/qf-dial-wide": dial(1000),
+  "/qf-company": company(false), "/qf-company-real": company(true),
+  "/qf-cookie": cookie("choice"), "/qf-cookie-notice": cookie("notice"), "/qf-cookie-accept": cookie("accept"),
 };

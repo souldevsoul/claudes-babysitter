@@ -14,7 +14,7 @@ import { resolveStage } from "../../lib/stage.js";
 import { loadConfig, loadRoutes, STORAGE, STATE_DIR, storageFor } from "../project.js";
 import { resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { scope, config, setup, decision } from "../skip.js";
+import { scope, config, setup, decision, noStage } from "../skip.js";
 import { siteMoneyModel, m2Decision } from "../../lib/money-model.js";
 import { authPathsToCheck, authLinks, isAuthPath, stayed } from "../../lib/auth-pages.js";
 import * as nf from "../checks/nav-flows.js";
@@ -69,7 +69,7 @@ export function registerRoutes() {
             test.beforeEach(({}, info) => { if (!/^(N6|FL1|N12) /.test(info.title))
                 twoWidths(); });
             test("ST1/ST2 stage: no test entity on a live site; in testing every test entity is marked as one [stage]", async ({ page }) => {
-                test.skip(!STAGE, setup("ST1/ST2", "stage unknown: set babysitter.config.json → stage (live | test), or run prepare with NEXUS_URL / NEXUS_API_KEY"));
+                test.skip(!STAGE, noStage("ST1/ST2"));
                 test.skip(route.auth, scope("ST1/ST2", "what the public sees: a signed-in page shows the user's own (test) account to itself"));
                 await open(page, r);
                 const marker = cfg.stageGates?.testMarker || null;

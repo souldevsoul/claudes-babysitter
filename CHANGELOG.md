@@ -2,6 +2,79 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.3.1 — the QUOTEFIELD trial: 26 false alarms fixed, a time budget per page, rendered text size, placeholder company (2026-12-11)
+
+From the QUOTEFIELD production trial (6.3.0, fast profile, 1 worker, signed out): 39.6 min, 265 items, 119 false
+positives (45%). Each false-alarm class is fixed by naming what the check misread, and each has a regression fixture
+in the seeded harness (`test/seeded-qf.test.mjs`, pages in `test/fixtures/seeded/qf-pages.mjs`) that rebuilds the
+QUOTEFIELD shape (silent) beside the true positive (still fires). No rule was removed. All 30 rendered fixtures fail on
+6.3.0.
+
+**False alarms fixed (what was misread)**
+- 2.22 two columns: a head whose container is `align-items: end` was compared by its first lines; bottom-aligned heads
+  now compare their last lines (a 40 px miss still fires). Site-wide 2.22 and S5 group by component (the nearest
+  common container's structure), not across every two-column block of the site.
+- 2.12 key/value rows: a value drawn as a pill (background, padding) or with a trailing decoration was measured by its
+  glyph end; it is measured by its box.
+- 2.23 group rhythm: groups separated by a band of another heading look were one list; only consecutive visible
+  siblings of one list are compared. 2.7 markers: steps laid on one row (a rail of dots) are skipped.
+- 2.25 tap size: a link sharing its line with text ("Questions? support@…") is inline (WCAG 2.5.8 exception) — a lead-in
+  of any length on the same line counts, not only 12+ characters of the link's own block.
+- 3.5 open menu: tap size reuses 2.25's hit area (an absolutely placed ::before/::after counts); at 768 without touch
+  emulation the message no longer says "touch screen".
+- 3.5 aria-current and R2: footer / sitemap / legal navs and the cookie dialog are not the header nav or the burger.
+- 2.7 / 2.4 near-miss edges: rotated, skewed, scaled or transform-animated elements are skipped; a checkbox's hit-area
+  button is measured by its painted box.
+- N6: only painted text is judged (visibility, opacity, colour, clipping), so collapsed panels' captions pass.
+- 1.4 hover contrast: a label that fades in on hover is read once its opacity is stable (≤ 2 s).
+- 1.18: "border colour only" applies to tick-sized controls (≤ 48 px), not card-sized radios with an accent bar.
+- N12: Close is tapped where it is (the point), so a Close laid over the burger answers.
+- states 1.9: a box-shadow ring (0 0 0 n px, ≥ 3:1) is an edge; a `<button role=combobox>` outside a form is not a field.
+- D3: a blurred (≥ 4 px) or `alt=""` absolutely placed backdrop copy is not the picture twice.
+- CT8: no space is added at an element boundary before closing / after opening punctuation (`<mark>` padding is not a space).
+- D1: a link declared only in the source of a page that answers 404 on the target (a dev kit) is listed, not a dead link
+  (`lib/route-map.js` `deadLinkVerdicts`).
+- A11: the specialist sign-up from `forms.roleAuth.routes` (by role name in the terms) is used, not the pro's door.
+- 1.20: case is read from `text-transform`; a typed acronym of ≤ 4 letters ("FAQ") is not UPPER CASE.
+- 1.3 / 1.16: padding is not part of the card look.
+- R1: waits for the link's URL before reading the scroll; a link that never lands is "not reached", not measured.
+- R11: the gap is measured to the section's padding, not the first glyph; pages whose first block differs in structure
+  are not grouped.
+- 2.10: 2 px of clipping is rounding (was 1 px).
+- 2.15: a geometrically cut shadow is confirmed against pixels (with and without the shadow, a band inside the clip edge).
+- 1.6: active / selected / open / expanded controls keep their look under the pointer by design.
+- CT21: `?as=` (and role / type / audience / for / account / kind) stay part of the destination: two doors, two names.
+
+**Speed**
+- The cookie card is closed once per page context before the checks that act on the page, with the product's own most
+  private option (Reject all / Only necessary / Decline, then ×, then a plain OK on a notice with no accept) — never
+  "Accept all" (`checks.dismissCookieCard`, `BABYSITTER_KEEP_COOKIE_CARD=1` keeps it). The cookie checks (4.6, 6.12
+  overlays) run before it, with the card shown. The choice is in the page's steps.
+- "3.3 exactly one h1" waited 32 s on /privacy: it was the reload after "changed: media" — a lazy image finishing its
+  download after the pristine print. The fingerprint now hashes which file an image shows, not whether it finished.
+- C2 is capped: it browses only when the card offers Analytics / Marketing, stops at the first analytics host, gives
+  each page the load event (15 s) and 3 s of network, and the walk 90 s (`acceptance.c2BudgetMs`); cut pages are noted.
+- A time budget for the checks that act on one page (fast profile 180 s, `engine.routeBudget` / `BABYSITTER_ROUTE_BUDGET_S`);
+  what it cuts is a scope skip named "cut", listed in the page's steps. R1 has its own 30 s budget (`invariants.r1Budget`).
+
+**Not applicable on this target**: signed-in checks (A5/A7/2FA/A9, F0, FM7/FM10, the `user` fixture) on a target where
+signing in is refused (production `--server url` without `--allow-signin-remote`), and ST1–ST3 with no stage declared,
+are scope skips listed under "Not applicable on this target" — the run is no longer partial / exit 1 for them.
+
+**New coverage**
+- 6.4 rendered text size: CSS size × the scale of transforms (an SVG's screen CTM, `transform`, `scale`, `zoom`) ≥ 12 px.
+- CO1: placeholder company details ("New Company N", "New Address N", an all-zeros / repeated / run company number,
+  Lorem ipsum, TBD) in the footer, contact and legal pages — config placeholders do not whitelist themselves.
+
+**doctor**: warns when signed-in route lists (`authRoutes`, `roles[].authRoutes`) name no app page, when `sampleParams`
+names no `[segment]` or a dynamic page has neither a sample nor a listed instance, when the currency module offers
+currencies `acceptance.currencies` omits (`export const CURRENCIES = [...]` is read; the config is no longer compared
+with itself), and about a placeholder company in the config.
+
+**Fixes**: R13 no longer scans the vendored tool (`tools/claudes-babysitter`), build output or fixtures. The theme
+registry: a repo in the temp directory gets its own registry (tests no longer write the user's); a shared registry
+drops test leftovers on write (`registry.cleanRegistry`).
+
 ## 6.3.0 — no worker restart on findings; M1 on every route in the fast profile (2026-12-11)
 
 **A failed check no longer fails its page test** (docs/express.md). A page test whose checks ran to completion passes at

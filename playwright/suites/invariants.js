@@ -168,9 +168,9 @@ export function registerRoutes() {
                 const who = route.auth ? `[${route.role || "user"}]` : "signed out";
                 const take = st?.fp?.frame ? (href) => claim(info.project.name, `R1|${st.fp.frame}|${who}|${href}`, r).mine : null;
                 const maxLinks = Number(inv.r1Links ?? 8);
-                const navs = await I.scrollAfterNav(page, r, { phone: PHONE(info.project.name), take, maxLinks });
-                const capped = navs.find((n) => n.capped);
-                if (capped) info.annotations.push({ type: "not tested", description: `R1 ${r}: ${capped.capped.length} header link(s) over the cap of ${maxLinks} (invariants.r1Links) not followed: ${capped.capped.join(", ")}` });
+                const r1Budget = Number(inv.r1Budget ?? 30_000);
+                const navs = await I.scrollAfterNav(page, r, { phone: PHONE(info.project.name), take, maxLinks, deadline: Date.now() + r1Budget });
+                for (const capped of navs.filter((n) => n.capped)) info.annotations.push({ type: "not tested", description: capped.budget ? `R1 ${r}: ${capped.capped.length} header link(s) not followed — the ${Math.round(r1Budget / 1000)} s budget (invariants.r1Budget) ran out: ${capped.capped.join(", ")}` : `R1 ${r}: ${capped.capped.length} header link(s) over the cap of ${maxLinks} (invariants.r1Links) not followed: ${capped.capped.join(", ")}` });
                 const others = navs.find((n) => n.others);
                 if (others) info.annotations.push({ type: "R1", description: `${others.others} header link(s) followed from another page of this template (${st?.fp?.frameLabel || "same frame"})` });
                 hard(navs.filter((n) => !n.capped && !n.others).map((n) => D.scrollDecision(n, { footerAnchor: inv.footerAnchor || "anchor" })).filter(Boolean));

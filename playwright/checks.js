@@ -431,6 +431,43 @@ export const illegibleText = (page, allowLightWeights = false, root = null) => p
         }
         return true;
     };
+    // 6.3.1: THE SIZE A READER SEES. 6.4 read the CSS font-size, so 12 px type inside a scaled SVG (QUOTEFIELD's 72 h
+    // dial: viewBox 570 wide drawn 330 px wide on a phone → its 11–12 px labels render at ~7 px) or under a
+    // transform: scale() passed. The rendered size is the CSS size × the scale of the element's transforms (the SVG's
+    // screen CTM; for HTML the product of every ancestor's 2D transform, `scale` and `zoom`). A running transform
+    // animation (a hover pop) is not a size; 0.5 px of rounding is allowed.
+    const detScale = (m) => Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+    const animating = (e) => { for (let p = e, i = 0; p && i < 6; p = p.parentElement, i++) if ((p.getAnimations ? p.getAnimations() : []).some((a) => a.playState === "running" && a.effect && a.effect.getKeyframes && a.effect.getKeyframes().some((k) => "transform" in k || "scale" in k))) return true; return false; };
+    const htmlScale = (e) => {
+        let k = 1;
+        for (let p = e; p && p !== document.documentElement; p = p.parentElement) {
+            const cs = getComputedStyle(p);
+            if (cs.transform && cs.transform !== "none") { try { k *= detScale(new DOMMatrixReadOnly(cs.transform)); } catch { } }
+            if (cs.scale && cs.scale !== "none") { const v = cs.scale.split(/\s+/).map(parseFloat); k *= Math.sqrt(Math.abs((v[0] || 1) * (v[1] ?? v[0] ?? 1))); }
+            const z = parseFloat(cs.zoom); if (z && z !== 1) k *= z;
+        }
+        return k;
+    };
+    const opacityOf = (e) => { let o = 1; for (let p = e; p && p.nodeType === 1; p = p.parentElement) o *= Number(getComputedStyle(p).opacity); return o; };
+    for (const t of Array.from(scope.querySelectorAll("svg text, svg tspan"))) {
+        if (t.querySelector("tspan") || !(t.textContent || "").trim() || t.closest('[aria-hidden="true"], defs, symbol, mask, clipPath, pattern'))
+            continue;
+        const cs = getComputedStyle(t);
+        if (cs.visibility === "hidden" || cs.display === "none" || opacityOf(t) < 0.01)
+            continue;
+        const r = t.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1 || r.right <= 0 || r.left >= vw)
+            continue;
+        const ctm = t.getScreenCTM && t.getScreenCTM();
+        const fs = parseFloat(cs.fontSize);
+        if (!ctm || !fs || animating(t))
+            continue;
+        const k = detScale(ctm), eff = fs * k;
+        if (eff < 11.5) {
+            const words = (t.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40);
+            out.push({ what: `text ${+fs.toFixed(1)}px in an SVG drawn at ${eff.toFixed(1)}px (the SVG is scaled ${k.toFixed(2)}×), under the 12px minimum: "${words}" — size the labels for the drawn width, or draw them outside the scaled SVG [6.4]`, where: window.__uiDescribe(t), selector: window.__uiSelector(t), human: window.__uiHuman(t) });
+        }
+    }
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
         const el = n.parentElement;
         if (!el || seen.has(el) || !(n.textContent || "").trim())
@@ -466,6 +503,11 @@ export const illegibleText = (page, allowLightWeights = false, root = null) => p
         const bad = [];
         if (size < 12 && !decor)
             bad.push(`text ${size}px, under the 12px minimum${quoted}`);
+        else if (!decor) {
+            const k = htmlScale(el), eff = size * k;
+            if (eff < 11.5 && !animating(el))
+                bad.push(`text ${size}px drawn at ${eff.toFixed(1)}px (scaled ${k.toFixed(2)}× by a transform), under the 12px minimum${quoted}`);
+        }
         // 6.4: body/nav text — weight ≥400 below 16px, ≥300 from 16px; display type ≥24px free. Projects may opt out (allow.lightWeights).
         if (!decor && !allowLightWeights && size < 24 && (weight < 300 || (weight < 400 && size < 16)))
             bad.push(`weight ${weight} at ${size}px, under 400${quoted}`);
@@ -3745,3 +3787,50 @@ export async function translationSurvives(page, max = 10) {
 export { ixProbe, settle, uncover };
 // shared with playwright/checks/layout.js: the mobile-menu opener
 export { openMobileMenu, closeMobileMenu };
+/**
+ * 6.3.1: the cookie card closed with the product's OWN control, choosing the most privacy-preserving option it offers —
+ * "Reject all" / "Only necessary" / "Decline" first, then a close (×), then a plain "OK" / "Got it" only on a notice
+ * that offers no "accept" at all. "Accept all" (or any accept / allow / agree) is never pressed. Used once per page
+ * context before the checks that act on the page (the cookie checks themselves run before it, with the card shown):
+ * QUOTEFIELD's card sat over the bottom of every phone page, and the interactive checks waited out clicks it intercepted.
+ * → null (no card) | { label, kind: "reject"|"close"|"ok"|null, closed }
+ */
+export async function dismissCookieCard(page) {
+    const hit = await page.evaluate(() => {
+        const COOKIE = /cookie|consent|gdpr|privacy choices|çerez|куки/i;
+        const ACCEPT = /\b(accept|allow|agree|enable|consent to all|yes,? i agree)\b|принять|kabul/i;
+        const REJECT = /\b(reject|decline|refuse|deny|disagree)\b|only (strictly )?(necessary|essential|required)|(necessary|essential|required)( cookies)? only|use (only )?(necessary|essential)|continue without|no,? thanks|отклонить|reddet/i;
+        const OK = /^\s*(ok|okay|got it|understood|i understand|close|dismiss|×|✕|x)\s*$/i;
+        const painted = (e) => (window.__uiPainted ? window.__uiPainted(e) : !!e.getClientRects().length);
+        const cards = Array.from(document.querySelectorAll("body *")).filter((e) => {
+            const cs = getComputedStyle(e);
+            if (!/fixed|sticky/.test(cs.position) && !e.matches('[role=dialog], [role=alertdialog], [role=region], dialog[open], aside')) return false;
+            if (!painted(e)) return false;
+            const r = e.getBoundingClientRect();
+            if (r.width < 100 || r.height < 40) return false;
+            const txt = [e.getAttribute("aria-label") || "", e.id, typeof e.className === "string" ? e.className : "", (e.innerText || "").slice(0, 500)].join(" ");
+            return COOKIE.test(txt) && e.querySelector("button, [role=button], a[href]");
+        });
+        // the innermost card (a wrapper and its panel both match)
+        const card = cards.find((e) => !cards.some((o) => o !== e && e.contains(o))) || null;
+        if (!card) return null;
+        document.querySelectorAll("[data-bs-consent]").forEach((e) => e.removeAttribute("data-bs-consent"));
+        const ctrls = Array.from(card.querySelectorAll("button, [role=button]")).filter(painted);
+        const name = (b) => (b.getAttribute("aria-label") || b.innerText || b.textContent || "").replace(/\s+/g, " ").trim();
+        const offersAccept = ctrls.some((b) => ACCEPT.test(name(b)));
+        const pick = ctrls.find((b) => REJECT.test(name(b)) && !ACCEPT.test(name(b).replace(REJECT, "")))
+            || ctrls.find((b) => /^(close|dismiss|×|✕|x)$/i.test(name(b).trim()) || /\b(close|dismiss)\b/i.test(b.getAttribute("aria-label") || ""))
+            || (!offersAccept ? ctrls.find((b) => OK.test(name(b))) : null);
+        if (!pick) return { label: null, kind: null, where: window.__uiDescribe ? window.__uiDescribe(card) : card.tagName };
+        pick.setAttribute("data-bs-consent", "");
+        const n = name(pick);
+        return { label: n.slice(0, 60), kind: REJECT.test(n) ? "reject" : OK.test(n) && !/close|dismiss|×|✕/i.test(n) ? "ok" : "close", where: window.__uiDescribe ? window.__uiDescribe(card) : card.tagName };
+    }).catch(() => null);
+    if (!hit) return null;
+    if (!hit.kind) return { ...hit, closed: false };
+    await page.locator("[data-bs-consent]").first().click({ timeout: 3000 }).catch(() => { });
+    await page.waitForTimeout(300);
+    const closed = await page.evaluate(() => { const b = document.querySelector("[data-bs-consent]"); return !b || !b.isConnected || !b.getClientRects().length; }).catch(() => false);
+    await page.evaluate(() => document.querySelectorAll("[data-bs-consent]").forEach((e) => e.removeAttribute("data-bs-consent"))).catch(() => { });
+    return { ...hit, closed };
+}

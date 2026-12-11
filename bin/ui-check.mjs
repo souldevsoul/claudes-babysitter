@@ -18,7 +18,7 @@ import tsParser from "@typescript-eslint/parser";
 import ui from "../rules/eslint/index.js";
 import styleConfig from "../rules/stylelint/config.js";
 import { checkContrast, stockTheme, themeFiles as themeFilesOf, fingerprint, repoFiles } from "../lib/theme.js";
-import { lookalikes, register, DEFAULT_REGISTRY, projectName } from "../lib/registry.js";
+import { lookalikes, register, registryFor, projectName } from "../lib/registry.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -356,9 +356,9 @@ if (uiTouched && cfg.themeFirst !== false) {
 if (themeTouched && tFiles.length && cfg.registry !== false) {
   const name = projectName(repo, cfg);
   const fp = fingerprint(repo, allRepoFiles);
-  const twins = await lookalikes(name, fp, { where: cfg.registry || DEFAULT_REGISTRY, threshold: cfg.similarityThreshold || 0.8 });
+  const twins = await lookalikes(name, fp, { where: registryFor(repo, cfg), threshold: cfg.similarityThreshold || 0.8 });
   for (const t of twins.slice(0, 3)) warnings.push({ file: tFiles[0], rule: "theme/lookalike", message: `this theme is ${Math.round(t.score * 100)}% similar to "${t.project}" (hue ${t.fingerprint.hue ?? "—"}, radius ${t.fingerprint.radius ?? "—"}px, fonts ${t.fingerprint.fonts.join(", ") || "—"}). Products should not look interchangeable — change the accent hue, the type pairing or the shape language.` });
-  if (opt("register")) await register(name, fp, cfg.registry || DEFAULT_REGISTRY);
+  if (opt("register")) await register(name, fp, registryFor(repo, cfg));
 }
 
 const elsewhereLine = elsewhere.count ? `${elsewhere.count} copy finding(s) elsewhere on the site: run \`${elsewhere.command}\`` : "";

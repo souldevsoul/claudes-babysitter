@@ -12,7 +12,7 @@ import { loadConfig, loadRoutes, STORAGE, STATE_DIR, storageFor, ROOT, TARGET } 
 import { signInRefused } from "../lib/target.js";
 import { resolve } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { scope, config, setup, decision } from "./skip.js";
+import { scope, config, setup, decision, noSignedIn, noStage } from "./skip.js";
 import { siteMoneyModel, m2Decision } from "../lib/money-model.js";
 import { authPathsToCheck, authLinks, isAuthPath, stayed } from "../lib/auth-pages.js";
 import * as nf from "./checks/nav-flows.js";
@@ -50,10 +50,39 @@ test.describe("acceptance site-wide", () => {
         soft(list.filter((o) => o.soft), "check by eye: a phone footer too narrow for the label and the logos on one line");
         hard(list.filter((o) => !o.soft));
     });
+    // 6.3.1 (QUOTEFIELD production): "New Company 1", "New Address 1", company number 000000000 in the footer, Terms and
+    // Contact. A placeholder is one by its shape (lib/placeholders.js) — the same strings in babysitter.config.json
+    // (acceptance.company, content.legalIdentity) do not make them real: config is not a whitelist for this rule.
+    test("CO1 company details are real: no placeholder name, address or number in the footer, contact and legal pages [BQA 6]", async ({ browser }) => {
+        test.skip(!on("CO1"), why("CO1"));
+        const { placeholderCompany } = await import("../lib/placeholders.js");
+        const legal = PUBLIC.filter((r) => !/\[/.test(r.path) && (a.isPolicyPath(r.path, acc) || /contact|about|imprint|impressum|legal|company|support/i.test(r.path)));
+        const pages = [PUBLIC[0]?.path || "/", ...capped("CO1", legal.map((r) => r.path).filter((p) => p !== (PUBLIC[0]?.path || "/")), 8, "legal / contact page(s) not read")];
+        test.setTimeout(60_000 + pages.length * 15_000);
+        const ctx = await ctxFor(browser, false);
+        const page = await ctx.newPage();
+        const out = [];
+        for (const [i, path] of pages.entries()) {
+            await open(page, path);
+            const parts = await page.evaluate((withMain) => {
+                const txt = (e) => (e ? (e.innerText || "") : "");
+                const foot = Array.from(document.querySelectorAll("footer, [role=contentinfo]")).map(txt).join("\n");
+                return { foot, main: withMain ? txt(document.querySelector("main") || document.body) : "" };
+            }, i > 0).catch(() => ({ foot: "", main: "" }));
+            for (const [where, text] of [["footer", parts.foot], ["page", parts.main]])
+                for (const h of placeholderCompany(text))
+                    if (!out.some((o) => o.text === h.text && o.where.endsWith(where === "footer" ? "footer" : path)))
+                        out.push({ text: h.text, what: `placeholder ${h.kind} "${h.text}" — put the real company details in, or take the line out until there is an entity [CO1]`, where: where === "footer" ? `${path} footer` : path });
+        }
+        await ctx.close();
+        // the footer is the same on every page: report it once
+        const seen = new Set();
+        hard(out.filter((o) => { const k = o.where.endsWith("footer") ? `footer|${o.text}` : `${o.where}|${o.text}`; if (seen.has(k)) return false; seen.add(k); return true; }).map(({ text, ...o }) => o));
+    });
     // 5.5.0 (Praxis xp7pmu): one footer signed in and signed out
     test("F0 the footer has the same links signed in as signed out (each role) [BQA 6]", async ({ browser }) => {
         test.skip(!on("F0"), why("F0"));
-        test.skip(!SIGNED_IN, setup("F0", "no signed-in storage — run `babysitter prepare` with LOGIN_EMAIL / LOGIN_PASSWORD"));
+        test.skip(!SIGNED_IN, noSignedIn("F0"));
         const path = PUBLIC.find((r) => a.isPolicyPath(r.path, acc))?.path || PUBLIC[0]?.path || "/";
         const read = async (auth, role) => { const ctx = await ctxFor(browser, auth, role); const page = await ctx.newPage(); await open(page, path); const l = await a.footerLinks(page); await ctx.close(); return l; };
         const anon = await read(false);
@@ -127,7 +156,7 @@ test.describe("acceptance site-wide", () => {
         await ctx.close();
     });
     test("ST3 stage test: the main flows can be walked — the catalog lists entities, one can be hired, every role has a test account [stage]", async ({ browser }) => {
-        test.skip(!STAGE, setup("ST3", "stage unknown: set babysitter.config.json → stage (live | test), or run prepare with NEXUS_URL / NEXUS_API_KEY"));
+        test.skip(!STAGE, noStage("ST3"));
         test.skip(STAGE?.stage !== "test", scope("ST3", "stage is live: ST1 applies instead"));
         const out = [];
         if (STAGE.testCredentials === false)
@@ -197,9 +226,22 @@ test.describe("acceptance site-wide", () => {
         // 5.5.0 (Compass faefuc): "Allow all" on a banner that names no optional cookies
         const allowAll = await a.allowAllNothingOptional(page, { acc });
         // accept everything, then browse: whatever loads now is what the site really uses
-        await page.locator("button, a").filter({ hasText: /^\s*(accept( all)?|allow all|agree)\s*$/i }).first().click().catch(() => { });
-        for (const r of capped("C2", PUBLIC, Number(acc.c2Routes ?? 8), "public page(s) not browsed after accepting"))
-            await page.goto(r.path, { waitUntil: "networkidle" }).catch(() => { });
+        // 6.3.1: capped (QUOTEFIELD: 230 s, a timeout) — browsing only decides anything when the card offers Analytics or
+        // Marketing; it stops at the first analytics host (the answer is then known); each page gets the load event (15 s
+        // at most) and 3 s of network, the whole walk C2_BUDGET_MS (90 s): pages not reached are named in a note
+        if (cats.analytics || cats.marketing) {
+            await page.locator("button, a").filter({ hasText: /^\s*(accept( all)?|allow all|agree)\s*$/i }).first().click({ timeout: 3000 }).catch(() => { });
+            const until = Date.now() + Number(process.env.C2_BUDGET_MS || acc.c2BudgetMs || 90_000);
+            const list = capped("C2", PUBLIC, Number(acc.c2Routes ?? 8), "public page(s) not browsed after accepting");
+            const left = [];
+            for (const r of list) {
+                if (hosts.size) break;
+                if (Date.now() > until) { left.push(r.path); continue; }
+                await page.goto(r.path, { waitUntil: "load", timeout: 15_000 }).catch(() => { });
+                await page.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => { });
+            }
+            if (left.length && !hosts.size) test.info().annotations.push({ type: "cut", description: `C2: the time budget ran out — ${left.length} page(s) not browsed after accepting: ${left.slice(0, 6).join(", ")}` });
+        }
         const loaded = [...hosts];
         const out = [];
         out.push(...allowAll);
@@ -521,7 +563,7 @@ test.describe("acceptance site-wide", () => {
         hard(out);
     });
     test.describe("signed in", () => {
-        test.skip(!SIGNED_IN, setup("A5/A7/2FA/A9", "no signed-in storage — run `babysitter prepare` with LOGIN_EMAIL / LOGIN_PASSWORD"));
+        test.skip(!SIGNED_IN, noSignedIn("A5/A7/2FA/A9"));
         test.use({ storageState: SIGNED_STORE });
         test("A5 sign-in / sign-up are not offered to a signed-in user [BQA 6/10, BQA]", async ({ page, browser }) => {
             test.skip(!on("A5"), why("A5"));

@@ -53,6 +53,66 @@ await t("CT21: /signup and /signup?as=pro are two doors (two names allowed); two
   assert.equal(bad.filter((f) => f.id === "CT21").length, 1);
 });
 
+await t("CO1: placeholder company details are found by their shape, and the config's own placeholder is not a whitelist (doctor warns about it)", async () => {
+  const { placeholderCompany, placeholderNumber, placeholderCompanyConfig } = await import("../lib/placeholders.js");
+  assert.deepEqual(placeholderCompany("© 2026 New Company 1 · New Address 1 · Company number 000000000").map((h) => h.kind), ["company name", "address", "company number"]);
+  assert.deepEqual(placeholderCompany("© 2026 Quotefield Ltd, 10 Market Street, Leeds. Company number 14839276. Call 0800 000 000."), []);
+  assert.ok(placeholderNumber("111 111 111") && placeholderNumber("123456789") && !placeholderNumber("14839276"));
+  assert.ok(placeholderCompany("Registered office: TBD. Lorem ipsum dolor sit amet").length >= 2);
+  const conf = placeholderCompanyConfig({ acceptance: { company: { name: "New Company 1" } } });
+  assert.deepEqual(conf.map((c) => c.key), ["acceptance.company.name"]);
+  assert.deepEqual(placeholderCompanyConfig({ acceptance: { company: { name: "Quotefield Ltd", number: "14839276" } } }), []);
+});
+await t("doctor: signed-in route lists and sampleParams are compared with the app dir; the currency module's CURRENCIES is the app's list (not the config compared with itself)", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { configProblems } = await import("../lib/doctor.js");
+  const repo = mkdtempSync(join(tmpdir(), "bs-doctor-"));
+  try {
+    const page = (p) => { mkdirSync(join(repo, "src/app", p), { recursive: true }); writeFileSync(join(repo, "src/app", p, "page.tsx"), "export default function P(){return <main><h1>x</h1></main>}"); };
+    for (const p of ["", "(app)/jobs/[jobId]", "(app)/wallet", "(admin)/admin/users/[userId]"]) page(p);
+    mkdirSync(join(repo, "src/lib"), { recursive: true });
+    writeFileSync(join(repo, "src/lib/currency.ts"), 'export const CURRENCIES = ["EUR", "GBP", "USD"] as const;\n');
+    writeFileSync(join(repo, ".gitignore"), ".babysitter/\n");
+    (await import("node:child_process")).execSync("git init -q", { cwd: repo });
+    const cfg = { authRoutes: ["/wallet", "/credits"], roles: [{ name: "admin", authRoutes: ["/admin/users/abc", "/admin/queue"] }], sampleParams: { job: "j1" }, acceptance: { currencies: ["EUR", "GBP"], company: { name: "New Company 1" } } };
+    const ps = configProblems(repo, cfg).map((p) => `${p.level} ${p.key}: ${p.what}`).join("\n");
+    assert.match(ps, /warn authRoutes: \/credits is not a page/);
+    assert.match(ps, /warn roles\[admin\]\.authRoutes: \/admin\/queue is not a page/);
+    assert.doesNotMatch(ps, /\/admin\/users\/abc|\/wallet is not/);
+    assert.match(ps, /sampleParams\.job: no app route has a \[job\] segment/);
+    assert.match(ps, /\/jobs\/\[jobId\]: no sampleParams for \[jobId\]/);
+    assert.match(ps, /the app offers USD too \(src\/lib\/currency\.ts/);
+    assert.match(ps, /acceptance\.company\.name: "New Company 1" is a placeholder/);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+await t("signed-in checks on a target that refuses sign-in, and ST1–ST3 with no stage: not applicable (scope), not setup missing", async () => {
+  const { noSignedIn, noStage } = await import("../playwright/skip.js");
+  const { parseSkip } = await import("../lib/skip-kinds.js");
+  const prod = { signIn: false, why: "--server url, https://example.app" };
+  assert.equal(parseSkip(noSignedIn("F0", prod)).kind, "scope");
+  assert.match(noSignedIn("F0", prod), /not applicable on this target/);
+  assert.equal(parseSkip(noSignedIn("F0", { signIn: true })).kind, "setup", "a local target with no storage is still missing setup");
+  assert.equal(parseSkip(noStage("ST1/ST2")).kind, "scope");
+});
+
+await t("registry: a temp repo never writes the user's theme registry; the test leftovers are recognised, products are not", async () => {
+  const { registryFor, isTempRepo, LEFTOVER, DEFAULT_REGISTRY } = await import("../lib/registry.js");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir, homedir } = await import("node:os");
+  const repo = mkdtempSync(join(tmpdir(), "uig-test-"));
+  try {
+    assert.ok(isTempRepo(repo));
+    if (!process.env.BABYSITTER_REGISTRY) assert.equal(registryFor(repo, {}), join(repo, ".babysitter", "registry.json"));
+    assert.equal(registryFor(repo, { registry: "https://reg.example/x" }), "https://reg.example/x");
+    if (!process.env.BABYSITTER_REGISTRY) assert.equal(registryFor(join(homedir(), "Documents/repos/quotefield"), {}), DEFAULT_REGISTRY);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+  for (const n of ["uig-test-SH2yRs", "bs-team-JmCriU", "studio-git-AUg9ty", "studio-git", "bs-run-wire-0Rqxb5", "npx-no-install", "npx-full", "tmp.6jyuzztdj7"]) assert.ok(LEFTOVER.test(n), n);
+  for (const n of ["quotefield", "koma", "proxy", "parallel", "lanternwake-site", "studio"]) assert.ok(!LEFTOVER.test(n), n);
+});
+
 /* ───────── rendered ───────── */
 if (process.env.NO_BROWSER || process.env.BABYSITTER_TEST_NO_BROWSER) { console.log("seeded-qf: rendered half skipped (NO_BROWSER)"); }
 else {
@@ -257,6 +317,29 @@ else {
       const copy = await CT.collectCopy(desk.page);
       const q = copy.links.filter((l) => l.path === "/signup").map((l) => l.query || "");
       assert.ok(q.includes("?as=pro") && q.filter((x) => x === "").length >= 2, JSON.stringify(q));
+    });
+    await t("6.4: 12px labels in an SVG drawn at 7px, and 14px text under scale(.6), fail; the same SVG drawn wide and a hidden label pass", async () => {
+      await go(phone.page, "/qf-dial");
+      const got = whats((await C.illegibleText(phone.page)).hard);
+      assert.ok(got.some((w) => /text 12px in an SVG drawn at 6\.9px/.test(w)), got.join("\n"));
+      assert.ok(!got.some((w) => /hidden label/.test(w)), got.join("\n"));
+      assert.ok(got.some((w) => /text 14px drawn at 8\.4px \(scaled 0\.60/.test(w)), got.join("\n"));
+      await go(desk.page, "/qf-dial-wide");
+      assert.ok(!whats((await C.illegibleText(desk.page)).hard).some((w) => /SVG/.test(w)));
+    });
+    await t("cookie card: closed with Reject all (never Accept all); a notice's OK; a card that offers only Accept is left open", async () => {
+      const p = desk.page;
+      await go(p, "/qf-cookie");
+      const r = await C.dismissCookieCard(p);
+      assert.equal(r.kind, "reject"); assert.equal(r.closed, true);
+      assert.equal(await p.evaluate(() => window.__choice), "Reject all");
+      await go(p, "/qf-cookie-notice");
+      assert.equal((await C.dismissCookieCard(p)).kind, "ok");
+      await go(p, "/qf-cookie-accept");
+      const k = await C.dismissCookieCard(p);
+      assert.equal(k.kind, null); assert.equal(await p.evaluate(() => window.__choice ?? null), null);
+      await go(p, "/clean");
+      assert.equal(await C.dismissCookieCard(p), null);
     });
     await phone.ctx.close(); await desk.ctx.close();
   } finally {
