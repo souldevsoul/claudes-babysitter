@@ -247,7 +247,7 @@ export async function fillSample(page, scope = "body") {
  * same-origin links to other pages are followed (footer first, then main). Navigation that is not GET is impossible
  * here (links only). Returns findings; each names the link and how far down the new page opened.
  */
-export async function scrollAfterNavigation(page, { max = 4, footerAnchor = "anchor" } = {}) {
+export async function scrollAfterNavigation(page, { max = 4, footerAnchor = "anchor", deadline = Infinity, notTested = null, memo = null } = {}) {
     const out = [];
     const home = page.url();
     const links = await page.evaluate((max) => {
@@ -273,6 +273,20 @@ export async function scrollAfterNavigation(page, { max = 4, footerAnchor = "anc
         return pick;
     }, max).catch(() => []);
     for (const l of links) {
+        // 6.1.1: the same link (same target, label and place — a footer link of the shared shell) was followed from
+        // another route of this viewport: its verdict is reused, not followed again
+        const known = memo ? memo.get(l) : null;
+        if (known) {
+            out.push(...known.value.map((f) => ({ ...f, where: l.where, selector: l.selector })));
+            memo.reused?.push(`${l.path}${l.hash} ("${l.label}", followed from ${known.owner})`);
+            continue;
+        }
+        if (Date.now() > deadline - 8_000) {
+            notTested?.push(`3.8 the in-app link "${l.label}" to ${l.path}${l.hash} and the rest: time budget (invariants.navBudget)`);
+            break;
+        }
+        const n0 = out.length;
+        const keep = () => memo?.put(l, out.slice(n0));
         if (page.url() !== home) {
             await page.goto(home, { waitUntil: "load", timeout: 30_000 }).catch(() => { });
             await page.waitForTimeout(500);
@@ -318,6 +332,7 @@ export async function scrollAfterNavigation(page, { max = 4, footerAnchor = "anc
         }
         else if (y > 40) // a few px left over (a scroll-padding, a late banner) are not "opened in the middle" (Praxis: 3-4 px)
             out.push({ what: `after the in-app link "${l.label}" the new page ${l.path} opens scrolled ${Math.round(y)}px down instead of at its top — reset the scroll on route change (Next: do not pass scroll={false}; a custom scroll container must scrollTo(0,0) on pathname change) [3.8, P52]`, where: l.where, selector: l.selector });
+        keep();
     }
     if (page.url() !== home)
         await page.goto(home, { waitUntil: "load", timeout: 30_000 }).catch(() => { });
@@ -348,7 +363,7 @@ async function anchorPlacement(page, id) {
  * under the header reads as "the link went to the wrong place"). Up to `max` distinct targets; smooth scrolling is
  * waited out.
  */
-export async function anchorTargets(page, { max = 6 } = {}) {
+export async function anchorTargets(page, { max = 6, deadline = Infinity, notTested = null } = {}) {
     const out = [];
     const anchors = await page.evaluate((max) => {
         const seen = new Set();
@@ -371,6 +386,10 @@ export async function anchorTargets(page, { max = 6 } = {}) {
         return list;
     }, max).catch(() => []);
     for (const x of anchors) {
+        if (Date.now() > deadline - 4_000) {
+            notTested?.push(`3.8 the #anchor link "${x.label}" and the rest: time budget (invariants.navBudget)`);
+            break;
+        }
         await page.evaluate(() => window.scrollTo(0, 0)).catch(() => { });
         await page.waitForTimeout(150);
         const loc = page.locator(`[data-bs-anchor="${x.i}"]`).first();
@@ -1117,7 +1136,7 @@ export async function deadButtons(page, { max = 12, deadline = Infinity, notTest
  * buttons are never pressed and card fields never filled. `reload()` brings the page back between states.
  * Returns { findings, notTested, states } — notTested lists, with reasons, what could not be reached; never dropped.
  */
-export async function stateChecks(page, { reload, opts = {}, maxOpeners = 15, maxForms = 3, maxSteps = 6, wallet = true, deadline = Infinity, allowPost = [], selections = true, deadButtons: dead = true, auth = false, motion = true } = {}) {
+export async function stateChecks(page, { reload, opts = {}, maxOpeners = 15, maxForms = 3, maxSteps = 6, wallet = true, deadline = Infinity, allowPost = [], selections = true, deadButtons: dead = true, auth = false, motion = true, memo = null } = {}) {
     const findings = [];
     const notTested = [];
     const states = [];
@@ -1169,6 +1188,18 @@ export async function stateChecks(page, { reload, opts = {}, maxOpeners = 15, ma
             notTested.push(`${picks.length - maxOpeners} control(s) over the cap of ${maxOpeners} (babysitter.config.json → states.maxOpeners), e.g. ${picks.slice(maxOpeners, maxOpeners + 3).map((p) => `"${p.text}"`).join(", ")}`);
         let fresh = true;
         for (const pick of picks.slice(0, maxOpeners)) {
+            // 6.1.1: a header / footer / cookie control of the same shell, with the same DOM signature and label, was
+            // opened on another route of this viewport: its result (findings, states, what was not tested) is that
+            // route's, reused here without opening it again
+            const known = pick.shell && memo ? memo.get(pick) : null;
+            if (known) {
+                findings.push(...known.value.findings);
+                states.push(...known.value.states, `"${pick.text.slice(0, 40)}": the same header / footer control as on ${known.owner}, its result reused`);
+                notTested.push(...known.value.notTested);
+                continue;
+            }
+            const mark = [findings.length, states.length, notTested.length];
+            const keep = () => { if (pick.shell && memo) memo.put(pick, { findings: findings.slice(mark[0]), states: states.slice(mark[1]), notTested: notTested.slice(mark[2]) }); };
             if (timeLeft() < 15_000) {
                 notTested.push(`opening "${pick.text}" and the rest: time budget (raise states.pageBudget)`);
                 break;
@@ -1190,12 +1221,15 @@ export async function stateChecks(page, { reload, opts = {}, maxOpeners = 15, ma
             if (motion) await armWindowMotion(page);
             await h.click({ timeout: 2500 }).catch(() => { });
             await page.waitForFunction(() => window.__bsIx && window.__bsIx.run && window.__bsIx.run.done, null, { timeout: 6000 }).catch(() => { });
-            if (page.url().split("#")[0] !== home.split("#")[0])
+            if (page.url().split("#")[0] !== home.split("#")[0]) {
+                keep();
                 continue; // navigated: another page, covered by its own route
+            }
             await c.settle(page, 1500);
             const r = await page.evaluate(() => window.__bsIx.result()).catch(() => null);
             if (!r || !r.appeared.length) {
                 fresh = !r || (!r.disappeared.length && !r.state.length);
+                if (r) keep();
                 continue;
             }
             const label = `after clicking "${pick.text.slice(0, 40)}": `;
@@ -1206,6 +1240,7 @@ export async function stateChecks(page, { reload, opts = {}, maxOpeners = 15, ma
                 findings.push({ ...f, what: `${label}${f.what}`, where: f.where });
             // a dialog with steps of its own (Add credits: amount → Continue → card): walk it, never pay
             const dialog = await page.evaluate(() => { const d = Array.from(document.querySelectorAll("[role=dialog], [role=alertdialog], dialog[open]")).filter((x) => window.__uiVisible(x)).pop(); if (!d) return null; d.setAttribute("data-bs-dialog", ""); return true; }).catch(() => null);
+            let partial = dialog && !pick.openOnly && timeLeft() <= 20_000;
             if (dialog && !pick.openOnly && timeLeft() > 20_000) {
                 const w = await walkWizard(page, { scope: "[data-bs-dialog]", base, opts, maxSteps, label });
                 findings.push(...w.findings);
@@ -1213,11 +1248,13 @@ export async function stateChecks(page, { reload, opts = {}, maxOpeners = 15, ma
                     states.push(`${w.steps} step(s) inside "${pick.text.slice(0, 40)}" (${w.stopped})`);
             }
             // 6.12 (5.5.8): closed, the window animates out before it goes
+            if (motion && timeLeft() <= 10_000) partial = true;
             if (motion && timeLeft() > 10_000) {
                 const x = await windowExit(page, { label });
                 findings.push(...x.findings);
                 notTested.push(...x.notTested);
             }
+            if (!partial) keep(); // a walk cut short by the budget is not kept: another route walks it in full
         }
         if (cands?.skipped?.destructive?.length)
             notTested.push(`${cands.skipped.destructive.length} destructive or paying control(s) not pressed (e.g. ${cands.skipped.destructive.slice(0, 2).join("; ")})`);

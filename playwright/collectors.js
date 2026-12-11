@@ -8,6 +8,8 @@ import * as looks from "./checks/looks.js";
 import * as boxes from "./checks/boxes.js";
 import * as nf from "./checks/nav-flows.js";
 import * as inv from "./checks/invariants.js";
+import * as k from "./checks/content.js";
+import * as cp from "./checks/copy.js";
 import { collector } from "./snapshots.js";
 import { loadConfig } from "./project.js";
 
@@ -36,3 +38,6 @@ collector("controls", { when: DESKTOP }, (page) => nf.collectControls(page));
 collector("gaps", { when: TWO }, (page) => inv.gaps(page));
 collector("authBox", { when: TWO }, (page, route) => (/^\/(sign-?in|sign-?up|log-?in|register|forgot|reset|auth)(\/|$)/i.test(route.path) ? inv.authBox(page) : null));
 collector("links", { when: DESKTOP }, (page) => page.$$eval("a[href]", (as) => as.map((x) => x.href)));
+// content.spec — the copy records of the site-wide content tests (CT15–CT18, CT24–CT28), read once at desktop width
+// (6.2.0: the content crawl read every route again in a context of its own)
+collector("copyRecord", { when: DESKTOP }, async (page, route) => { const rec = k.pageRecord(route.path, await k.collectCopy(page), null); rec.extras = await cp.copyExtrasData(page).catch(() => null); rec.slugs = rec.extras?.slugs || []; rec.template = route.template || null; return rec; });

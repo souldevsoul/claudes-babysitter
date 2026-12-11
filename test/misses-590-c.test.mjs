@@ -88,9 +88,10 @@ if (!process.env.NO_BROWSER) {
   try {
     await test("FM9 a signed-in user shown the sign-in page (the session opens the dashboard) is a finding; a dead session is a note", async (page) => {
       const ck = need(forms.signedInNotRedirected);
-      const bad = await ck(page, "/signin-590.html", "/dashboard-clean.html");
+      // absolute URLs: the context has no baseURL here, and a relative goto threw (caught), so the page never moved
+      const bad = await ck(page, "/signin-590.html", BASE + "dashboard-clean.html");
       assert.ok(bad.length === 1 && !bad[0].na && !bad[0].soft && /shows the sign-in page to a signed-in user/.test(bad[0].what), show(bad));
-      const dead = await ck(page, "/signin-590.html", "/dash-bounce-590.html");
+      const dead = await ck(page, "/signin-590.html", BASE + "dash-bounce-590.html");
       assert.ok(dead.length === 1 && dead[0].na && /cannot be told/.test(dead[0].what), show(dead));
     });
     await test("FM17 a sign-up with one password field is reported", async (page) => {

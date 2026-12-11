@@ -50,7 +50,7 @@ await t("1 product specs: only the specs that use ./babysitter are Babysitter's;
   assert.ok(testMatchFor([], c.dir).every((r) => !r.test(join(d, "e2e/journeys.spec.ts"))), "no spec of ours: the list matches nothing (an empty testMatch would match everything)");
 });
 
-await t("1 a product whose e2e/ holds specs on its own @playwright/test copy: the product project loads only ./babysitter specs, no 'Requiring @playwright/test second time'", () => {
+await t("1 a product whose e2e/ holds specs on its own @playwright/test copy: none of them is loaded (6.1.1: not even ./babysitter ones), no 'Requiring @playwright/test second time'", () => {
   const d = tmp("pw2");
   // a second copy of @playwright/test in the product (as a product with its own Playwright setup has)
   const req = createRequire(join(TOOL, "package.json"));
@@ -67,12 +67,12 @@ await t("1 a product whose e2e/ holds specs on its own @playwright/test copy: th
     "e2e/tests/own.spec.ts": 'import { test } from "@playwright/test";\ntest("the product\'s own", async () => {});\n',
   });
   const cli = req.resolve("@playwright/test/cli");
-  const r = spawnSync(process.execPath, [cli, "test", "--list", "-c", join(TOOL, "playwright/playwright.config.js"), "--project=product"], { cwd: d, encoding: "utf8", env: { ...ENV, BABYSITTER_ROOT: d } });
+  const r = spawnSync(process.execPath, [cli, "test", "--list", "-c", join(TOOL, "playwright/playwright.config.js")], { cwd: d, encoding: "utf8", env: { ...ENV, BABYSITTER_ROOT: d } });
   const out = r.stdout + r.stderr;
   assert.doesNotMatch(out, /Requiring @playwright\/test second time/, out.slice(0, 1500));
   assert.equal(r.status, 0, out.slice(0, 1500));
-  assert.match(out, /journey of ours/);
-  assert.doesNotMatch(out, /the product's own/);
+  // 6.1.1: Babysitter runs only its own suites — the product's specs belong to the product's runner (test/safety-611)
+  assert.doesNotMatch(out, /journey of ours|journeys\.spec|own\.spec/);
 });
 
 await t("1 summary: a load error is said as one (with its cause), not 'filtered out'; the product's own specs are named, not a suite NOT RUN", () => {

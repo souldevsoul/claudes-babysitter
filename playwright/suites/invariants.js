@@ -2,7 +2,8 @@
 // playwright/checks/invariants.js measures; docs/invariants.md). The per-route checks; the site-wide ones (R11 gaps per
 // template, R12 account doors, R14 auth layouts, R8 button styles) are in invariants.spec.js.
 // `invariants.skip: ["R7"]` turns one off.
-import { test, expect, describeRoute } from "../express.js";
+import { test, expect, describeRoute, containerState } from "../express.js";
+import { claim } from "../snapshots.js";
 import { open as sharedOpen } from "../load.js";
 import * as I from "../checks/invariants.js";
 import * as D from "../../lib/invariants.js";
@@ -161,8 +162,18 @@ export function registerRoutes() {
             test("R1 after a navigation the page opens at its top, or at the anchor, visible under the header [scroll-after-nav]", async ({ page }, info) => {
                 test.skip(!on("R1"), off("R1"));
                 await open(page, r);
-                const navs = await I.scrollAfterNav(page, r, { phone: PHONE(info.project.name) });
-                hard(navs.map((n) => D.scrollDecision(n, { footerAnchor: inv.footerAnchor || "anchor" })).filter(Boolean));
+                // 6.1.1: every distinct header / nav link, once per page template (frame) × viewport × role — the page
+                // engine claims each link for the first route of a frame; the classic engine follows all of them here
+                const st = containerState();
+                const who = route.auth ? `[${route.role || "user"}]` : "signed out";
+                const take = st?.fp?.frame ? (href) => claim(info.project.name, `R1|${st.fp.frame}|${who}|${href}`, r).mine : null;
+                const maxLinks = Number(inv.r1Links ?? 8);
+                const navs = await I.scrollAfterNav(page, r, { phone: PHONE(info.project.name), take, maxLinks });
+                const capped = navs.find((n) => n.capped);
+                if (capped) info.annotations.push({ type: "not tested", description: `R1 ${r}: ${capped.capped.length} header link(s) over the cap of ${maxLinks} (invariants.r1Links) not followed: ${capped.capped.join(", ")}` });
+                const others = navs.find((n) => n.others);
+                if (others) info.annotations.push({ type: "R1", description: `${others.others} header link(s) followed from another page of this template (${st?.fp?.frameLabel || "same frame"})` });
+                hard(navs.filter((n) => !n.capped && !n.others).map((n) => D.scrollDecision(n, { footerAnchor: inv.footerAnchor || "anchor" })).filter(Boolean));
             });
         });
     }

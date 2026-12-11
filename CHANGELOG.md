@@ -2,6 +2,100 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.3.0 — no worker restart on findings; M1 on every route in the fast profile (2026-12-11)
+
+**A failed check no longer fails its page test** (docs/express.md). A page test whose checks ran to completion passes at
+the Playwright level; Playwright restarted the worker after every failed page test, and on WALKTHRU (a check fails on
+nearly every page) that was 7.2 of the 6.2.0 fast run's 27.5 min. What a check reports is unchanged: each check is its
+own result — route, role, locale, project, title, items, message, attachments — in the run summary, findings.json,
+report.json (the page test's express-results.json), fix-plan, the hooks; the page test carries a `findings` annotation.
+
+- **Exit code**: `playwright/findings-reporter.js` (first reporter of the config, and added to a `--reporter` on the
+  command line) fails the Playwright run when any check failed, so `e2e`, `test-ui`, CI and a bare
+  `npx playwright test -c …` exit 1 as before; `e2e` also exits 1 whenever the summary counts a failed check.
+- **`--last-failed`**: the reporter adds the page tests with failed checks to Playwright's `.last-run.json`; the rerun
+  narrows them to the failed checks (`.babysitter/express-failed.json`, from the results, as before).
+- **Crashes still fail the page test**: a check that ran out of time, or threw anything other than its finding (an
+  `expect` / `expect.soft` that failed is a finding; a page that did not open, a TypeError, an API call that gave up is
+  a crash). The crashed check is still reported as a failed check, as before.
+
+**M1 is exempt from fast-profile sampling** (docs/profiles.md): it is about every page, so it reads every route in the
+fast profile too — one browser context per audience for the whole test, one switch per currency, one read per route.
+On a read-only target (production, signed out) the switch's POST is aborted, so M1 stays **not tested** there; the
+summary's "Not tested" list says so per currency and how many routes were not read.
+
+**Measured on WALKTHRU** (production, signed out, `--server url`, 1 worker, fast profile, `--affected none`):
+
+| run | wall | page loads | Playwright workers started (restarts) | failed page tests | findings |
+| --- | --- | --- | --- | --- | --- |
+| 6.2.0 fast | 27.5 min | 204 | 56 (55) | 34 page + 14 site-wide | 122 |
+| 6.3.0 fast | 21.6 min | 213 | 24 (23) | 0 page + 14 site-wide | 122 — the same set, item for item |
+| 6.2.0 fast `--tabs 2` | 21.8 min | 203 | 40 (39) | 18 + 14 | 123 |
+| 6.3.0 fast `--tabs 2` | 20.6 min | 204 | 25 (24) | 1 (a crash) + 14 | 123 |
+
+The remaining restarts: ~9 are Playwright starting a worker per project (setup / page tests / site-wide per width), 14
+follow the site-wide tests that fail (normal Playwright tests, unchanged). M1 found nothing either way (its switch is
+aborted on production) but now reads the 16 routes in the default currency: 50 s instead of 14 s. With two tabs the
+representative of the site template was /faq again (a race, as in 6.2.0); R1 crashed once on /faq ("Execution context
+was destroyed") and that page test failed as a crash should; the React #418 on /about that 6.2.0's tab run reported
+was not seen. Memory: free ≥ 64 %, swap unchanged at 74 %.
+
+## 6.2.0 — run profiles: fast by default, full on demand; optional tabs (2026-12-10)
+
+**Fast profile (the default of `babysitter e2e`, the pre-push gate and CI on push)** — docs/profiles.md. Every
+read-only check runs on every route × viewport × role, on the route's one load; every interactive check (it clicks,
+hovers, focuses, types, scrolls, navigates or intercepts — 36 of the 115 per-route checks, classified from their code in
+`lib/run-profile.js`, a test keeps the list complete) runs on one representative route per page template of the repo (`run.fastGroup`, default "template"; "frame" =
+the rendered page frame, the grouping of R11 and the state walk) per viewport × role, and in full on every route the change reaches (`lib/affected-routes.js`
+over the diff since the last full run, else since main; `--affected /a,/b | none | all`). Each interactive check not
+run is a by-design scope skip naming the route where it ran; the summary counts them. The site-wide tests that act on
+pages (M1, B4, the 6.12 clicks, 1.2's dropdown marks) visit the representative and affected routes. Checks on one load
+are ordered from their class: pure reads → reads at another width (2.5, R6, R7) → hover / focus → open / close →
+navigate, so a route with no interactive check never reloads.
+
+The site-wide content tests (CT15/CT16, CT17–CT22, CT24–CT28) read the default language's copy from the page tests'
+snapshots instead of reopening every route.
+
+**Measured on WALKTHRU** (production, signed out, 1 worker): full 6.1.1 62.4 min / 515 loads → fast 27.5 min / 204
+loads. 7.2 of those minutes are Playwright restarting the worker after each failed page test (56 restarts). A push that changes two routes: 33.3 min / 261 loads. `--tabs 2`: 21.8 min. Lost
+findings: 20 of 142, every one an interactive check on a non-representative route (see docs/profiles.md).
+
+**Full profile**: `--full`, `--profile full`, CI on schedule / deployment_status / workflow_dispatch (the deploy
+workflow template runs `e2e --full`), `run.profile: "full"`. Everything on every route, as 6.1.1.
+
+**Breaking**: a local `e2e` no longer narrows to the changed routes (6.0.0's `--changed` default); it checks every
+route in the fast profile. `--changed` still narrows; `changedByDefault: true` restores the old default. `--full` now
+also means the full profile.
+
+**Freshness**: a fast run is fresh for the change it checked; a full run is wanted every `gate.fullEvery` days (1; 0
+off) — warn-only unless `gate.freshness: "block"`. `.babysitter/run-mode.json` records the profile, the affected routes
+and the last full run.
+
+**Tabs (optional, off)**: `--tabs [n]` (2, at most 4) / `run.tabs` — n pages at once in one browser of one worker, a
+context each; read-only work in parallel, acting checks one page at a time with the page brought to front; Chromium
+without background throttling; a memory guard drops to one tab below 25 % free memory or above 85 % swap
+(`.babysitter/tabs.log`). Uses more RAM; timing-dependent checks may be less stable.
+
+## 6.1.1 — safe on production, the WALKTHRU false alarms, a faster page engine (2026-12-10)
+
+**Safety.** Babysitter runs only its own checks: the Playwright `testDir` is its own `playwright/` folder, resolved
+from the running copy, in every engine and server mode — a product's `e2e/` specs and a vendored
+`tools/claudes-babysitter` are never loaded (`--only product` is refused). A non-local `--server url` target prints
+`production target: signed-out, read-only`: no sign-in, no role setup (unless `--allow-signin-remote`), and every
+request that is not GET / HEAD / OPTIONS is aborted in every context — fetch, XHR, beacons, forms, POST navigations,
+a check's own `route.continue()`, API request contexts — with service workers blocked (test/safety-611.test.mjs).
+Workers: locally min(cores − 2, free RAM / 1.2 GB, 3), one when swap is 75 % used or more.
+
+**False alarms** (verified on WALKTHRU production, each now a silent seeded page): R8 lists whose items are the links,
+controls compared by style not height; R2 the logo link; R7 fixed overlays (cookie banner); R6 real line boxes; R5 a
+price read into a credit count, cards are same-shaped siblings; R1 measured once the scroll has stopped, every distinct
+header link followed (once per page frame); R11 grouped by page frame; R14 tops compared between pages that stack alike.
+
+**Speed** (docs/speed.md): the state walk and 3.8 on 2 routes per page frame (`engine.frameSample`); the state walk's
+budget 60 s per template, 3.8's 30 s per route (`invariants.navBudget`), cuts listed as not tested; a header / footer
+control opened once per shell and an in-app link followed once per viewport, their results said on every route; the
+acting checks ordered hover → open / close → navigate; 6.10 reads the DPR 2 file from the markup on the shared load.
+
 ## 6.1.0 — the site's structure, invariants, the push gate (2026-12-10)
 
 144 tester cards on HOLDLINE, QUOTEFIELD, VETTED, WALKTHRU and SHORTLIST, read against the documented checks: 55

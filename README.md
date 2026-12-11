@@ -119,6 +119,35 @@ here?" to the customer sign-up fail. Guildhall's `/signin?role=specialist` — t
 on all four. Settings: `forms.roleAuth` (role words, door words and selectors, explicit routes, threshold).
 Details: [`CHANGELOG.md`](CHANGELOG.md).
 
+## What changed in 6.3.0 (no worker restart on findings; M1 on every route)
+
+A page test whose checks ran to completion now **passes** at the Playwright level even when checks failed, so
+Playwright no longer restarts the worker after each page with findings. Every check is still its own result in the
+summary, findings.json, report.json, fix-plan, `--last-failed` and the hooks, and the run still **exits 1** when any
+check failed (`playwright/findings-reporter.js`). A crash (a check that timed out or threw something other than its
+finding) still fails the page test. **M1** (the chosen currency on every page) is exempt from fast-profile sampling and
+reads every route. Details: [docs/express.md](docs/express.md), [docs/profiles.md](docs/profiles.md),
+[`CHANGELOG.md`](CHANGELOG.md).
+
+## What changed in 6.2.0 (run profiles: fast by default, full on demand; optional tabs)
+
+[docs/profiles.md](docs/profiles.md). `babysitter e2e` now runs the **fast** profile by default (locally, in the
+pre-push gate and in CI on push): every **read-only** check on every route × viewport × role, on one load of the route;
+every **interactive** check (the state walk, 3.8, R1, 6.12, the burger, hover, focus, scroll, forms, the currency
+switch …) on **one representative route per page frame** and on every route the change reaches, with the full set
+there. Each interactive check not run is a by-design scope skip naming the route where it ran. **full** (`--full`,
+`--profile full`, the nightly / deployment CI run, before handing a build to testers) runs everything everywhere, as
+before.
+
+**The trade-off**: a fast run misses an interaction bug that exists only on an unchanged route that is not its frame's
+representative; a full run catches it. The freshness gate wants a full run every `gate.fullEvery` days (1; warn-only
+unless `gate.freshness: "block"`). The read-only / interactive classification of every check is in the doc, from the
+code, and a test keeps it complete.
+
+`--affected /a,/b | none | all` sets the routes that get the full interactive set (default: the git diff since the last
+full run). `--tabs [n]` (off by default, n ≤ 4) runs n pages at once in one browser of one worker, with a memory guard
+that drops to one tab when memory runs short.
+
 ## What changed in 6.1.0 (the site's structure, invariants, the push gate)
 
 A tester's 144 cards on five products (docs/coverage-tester-cards.md: each card → the rule or setting that closes it,

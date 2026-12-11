@@ -15,6 +15,7 @@
 //           print open the same menus, dialogs and forms.
 // A route that reuses a result says so in its annotations ("checked on /x: the same header / footer"), and the run
 // summary lists it with the by-design scope skips.
+import { fastSiteRoutes, fastSiteNote } from "../lib/run-profile.js";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -69,8 +70,43 @@ export function claim(project, key, owner) {
     closeSync(fd);
     return { mine: true, owner };
   } catch {
-    try { return { mine: false, owner: JSON.parse(readFileSync(f, "utf8")).owner }; } catch { return { mine: false, owner: "another route" }; }
+    // the same route asking again is the same page test re-running the check on its own fresh page (express.js
+    // retry): it is still its claim. Without this the retry skipped itself as "checked there" and the check ran nowhere.
+    try { const prev = JSON.parse(readFileSync(f, "utf8")).owner; return { mine: prev === owner, owner: prev }; } catch { return { mine: false, owner: "another route" }; }
   }
+}
+
+/**
+ * 6.1.1: the result of one piece of interactive work (a header control opened, an in-app link followed), kept for the
+ * other routes of the same viewport that would repeat it: `recall` returns { owner, value } once `remember` has
+ * stored it, else null (not done yet, or another worker is doing it now: the caller does the work itself).
+ */
+/** 6.2.0: who holds a claim (null: nobody yet) — read only, never claims. */
+export function claimOwner(project, key) {
+  if (!storeReady(project)) return null;
+  try { return JSON.parse(readFileSync(join(projectDir(project), "claims", `${sha(key).slice(0, 32)}.json`), "utf8")).owner || null; } catch { return null; }
+}
+/**
+ * 6.2.0 fast profile: a site-wide test's routes — the representative route of each page frame (the one its page test
+ * claimed) and the routes the change reaches; the rest are listed in a "not tested" annotation of the test.
+ */
+export function fastRoutesFor(project, routes, info = null, label = "") {
+  const frameOf = (r) => { const fp = readSnapshot(project, r)?.fp; return fp?.fastGroup || fp?.frame || null; };
+  const repOf = (r, f) => claimOwner(project, `fast-rep|${r.auth ? r.role || "user" : "public"}|${f}`);
+  const res = fastSiteRoutes(routes, frameOf, { repOf });
+  if (res.skipped.length && info) info.annotations.push({ type: "fast profile", description: `${label ? `${label}: ` : ""}${fastSiteNote(res.skipped)}` });
+  return res.routes;
+}
+export function recall(project, key) {
+  if (!storeReady(project)) return null;
+  try { return JSON.parse(readFileSync(join(projectDir(project), "claims", `m-${sha(key).slice(0, 32)}.json`), "utf8")); } catch { return null; }
+}
+export function remember(project, key, owner, value) {
+  if (!storeReady(project)) return;
+  const f = join(projectDir(project), "claims", `m-${sha(key).slice(0, 32)}.json`);
+  if (existsSync(f)) return;
+  const tmp = `${f}.${process.pid}.${Date.now()}.tmp`;
+  try { writeFileSync(tmp, JSON.stringify({ key, owner, value })); renameSync(tmp, f); } catch { }
 }
 
 /* ───────── collectors: what the site-wide tests read from a page ───────── */

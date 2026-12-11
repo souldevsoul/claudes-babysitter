@@ -81,7 +81,7 @@ const OPENER = /^(cookie settings|manage cookies|cookie preferences|privacy sett
  */
 export async function dialogText(page, { max = 6, skip = new Set() } = {}) {
   const out = [];
-  const block = (route) => (route.request().method() === "GET" ? route.continue() : route.abort());
+  const block = (route) => (route.request().method() === "GET" ? route.fallback() : route.abort());
   await page.route("**/*", block).catch(() => { });
   try {
     const labels = await page.evaluate((src) => {

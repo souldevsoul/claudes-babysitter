@@ -31,6 +31,27 @@ status, error messages, annotations — and the run summary turns the page test 
 like a normal one. The summary adds one line: how many check results, from how many page tests, with how many page
 loads, how many cached, how many on their own page.
 
+### A failed check does not fail the page test (6.3.0)
+
+A page test whose checks ran to completion **passes** at the Playwright level, whatever its checks found: Playwright
+restarts the worker after every failed test, and on a product that fails a check on nearly every page that cost a
+quarter of the run (WALKTHRU, 6.2.0 fast: 56 restarts × ~7.7 s of 27.5 min). The verdicts are unchanged — each check
+is its own result (route, role, locale, project, title, items, message, attachments) in the summary, `findings.json`,
+`report.json` (the page test's `express-results.json`), fix-plan, the hooks — and the page test carries a `findings`
+annotation naming its failed checks.
+
+- **The exit code**: `playwright/findings-reporter.js` (first in the config's reporters, and added to a `--reporter`
+  given on the command line) fails the Playwright run when any check of any page test failed, so `babysitter e2e`,
+  `test-ui`, CI and a bare `npx playwright test -c …` exit 1 as before; `e2e` also exits 1 when the summary counts a
+  failed check. It prints one line per page test with failed checks while the run goes.
+- **`--last-failed`**: the reporter adds the page tests with failed checks to Playwright's `.last-run.json`, so the
+  rerun opens those pages again, narrowed to the failed checks by `.babysitter/express-failed.json` (written from the
+  results, as before).
+- **A crash still fails the page test** (and Playwright restarts the worker): a check that ran out of time, or threw
+  anything other than its finding — the page did not open, a TypeError, an API call that gave up. A finding is a failed
+  `expect` / `expect.soft` (an `ExpectError`); everything else is a crash (`crash: "error" | "timeout"` on the check's
+  record). The crashed check is still reported as its own failed check, as before.
+
 ### What keeps the checks from affecting each other
 
 - **A check gets the page its own open would have produced.** The spec's open function is served from the shared page

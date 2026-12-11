@@ -9,7 +9,9 @@ import { readPage } from "./text-collect.js";
 import { titleFindings, slugFindings, nearCopies, readCopyRegistry, recordCopy } from "../lib/copy-rules.js";
 import { resolveStage } from "../lib/stage.js";
 import { translationKeys } from "../lib/content-lint.js";
-import { loadRoutes, loadLocales, applyLocale as applyDetected, localize, storageFor, STATE_DIR, ROOT } from "./project.js";
+import { loadRoutes, loadLocales, applyLocale as applyDetected, localize, storageFor, STATE_DIR, ROOT, TARGET } from "./project.js";
+import { installReadOnlyGuard } from "./guard.js";
+import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import { routeKey } from "../lib/route-selection.js";
 
@@ -87,6 +89,8 @@ export async function readSite({ cfg, log = () => {}, routes = loadRoutes(cfg), 
   const own = k.ownEmails(cfg);
   const dns = process.env.BABYSITTER_DNS !== "0";
   const dnsCache = k.dnsCache(STATE_DIR);
+  // 6.1.1: a production target is read-only (playwright/guard.js)
+  if (TARGET.readOnly) installReadOnlyGuard(chromium, { logFile: join(STATE_DIR, "readonly-blocked.log") });
   const browser = await chromium.launch({ channel: process.env.PW_CHANNEL || "chrome", headless });
   const request = await pwRequest.newContext({ baseURL: base });
   const pages = [], det = [], soft = [], byLocale = new Map(), status = {};

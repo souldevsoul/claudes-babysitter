@@ -117,6 +117,14 @@ export function registerRoutes() {
                 // 6.0.0: the page engine renders at DPR 1; a srcset picks its candidate by the screen's density, so the
                 // sharpness of what a retina screen gets is measured on a DPR 2 page of its own
                 let page = shared, own = null;
+                // 6.1.1: the retina file is worked out from the markup on the shared load (checks.lowResImagesAt); a page
+                // of its own at DPR 2 only when an image has no box to size yet (a lazy image without width / height)
+                if ((info.project.use.deviceScaleFactor ?? 1) < 2 && process.env.BABYSITTER_610_OWN !== "1") {
+                    await open(page, r);
+                    const here = await c.lowResImagesAt(page, 2);
+                    if (!here.unmeasured) return hard(here.list);
+                    test.info().annotations.push({ type: "6.10", description: `${here.unmeasured} lazy image(s) with no box yet: measured on a page at DPR 2` });
+                }
                 if ((info.project.use.deviceScaleFactor ?? 1) < 2) {
                     own = await browser.newContext({ ...info.project.use, deviceScaleFactor: 2, storageState: route.auth ? storageFor(route.role) : undefined, baseURL: info.project.use.baseURL, serviceWorkers: "block" });
                     page = await own.newPage();

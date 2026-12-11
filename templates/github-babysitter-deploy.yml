@@ -56,7 +56,7 @@ jobs:
       - name: Babysitter version (a minor behind the latest release warns, a major behind fails — babysitter update)
         run: {{RUN}} version-check
       - name: Babysitter — everything, every language, every viewport (findings are blocking)
-        run: {{RUN}} e2e
+        run: {{RUN}} e2e --full # a deployment is checked in full: every check on every route (6.2.0 profile full)
       - name: Fix plan
         if: always()
         run: |

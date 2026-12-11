@@ -5,7 +5,7 @@
 
 import { copyFindings } from "./checks/content.js";
 import { decided, noteDecision, noteNotTested } from "./skip.js";
-import { loadConfig } from "./project.js";
+import { loadConfig, TARGET } from "./project.js";
 
 /** Defaults for babysitter.config.json → acceptance. Every one is an owner decision; override per product. */
 export const DEFAULTS = {
@@ -933,6 +933,8 @@ export const pageText = (page) => page.evaluate(() => document.body.innerText ||
  * "BUYER_EMAIL" } — so A4 "sign out works with one click" was skipped on both, every run). null when there are none.
  */
 export function credentials(cfg = {}, env = process.env) {
+    // 6.1.1: a production target (not this machine) is never signed in to, unless --allow-signin-remote
+    if (!TARGET.signIn) return null;
     if (env.LOGIN_EMAIL && env.LOGIN_PASSWORD) return { email: env.LOGIN_EMAIL, password: env.LOGIN_PASSWORD, role: null };
     for (const r of cfg.roles || []) {
         const ref = (k) => r.env?.[k] ?? r[k];

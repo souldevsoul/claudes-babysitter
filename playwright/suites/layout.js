@@ -13,7 +13,7 @@ import * as M from "../checks/money.js";
 import { WALLET_RE } from "../checks/run.js";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { loadConfig, loadRoutes, ROOT, authTag, storageFor } from "../project.js";
+import { loadConfig, loadRoutes, ROOT, authTag, storageFor, TARGET } from "../project.js";
 import { scope, decision } from "../skip.js";
 export const cfg = loadConfig();
 export const ROUTES = loadRoutes(cfg);
@@ -159,9 +159,21 @@ export function registerRoutes() {
                 await open(page, r);
                 // 5.5.0 (Compass 34ebhu, rqgkrl, 9rkp6z): a range that fits in one currency breaks in another — 2.5 after each switch
                 const ranges = [];
+                // 6.1.1: on a read-only target a switcher that saves the choice with a POST is aborted: the other currencies
+                // never show, and what is read "in GBP" is the base currency again — said as not tested, not reported
+                const sent = [];
+                const onReq = (q) => { if (!/^(GET|HEAD|OPTIONS)$/i.test(q.method())) sent.push(`${q.method()} ${new URL(q.url()).pathname}`); };
+                page.on("request", onReq);
                 const m = await L.moneyFormat(page, Number(lay.maxCurrencies ?? 8), { rateDecimals: Number(lay.rateDecimals ?? 4), bundleTolerance: cfg.money?.bundleTolerance ?? null, each: async (code) => { for (const f of await Rh.rangeSplit(page))
                         if (!ranges.some((g) => g.where === f.where)) ranges.push({ ...f, what: `in ${code}: ${f.what}` }); } });
                 m.hard.push(...ranges);
+                page.off("request", onReq);
+                if (TARGET.readOnly && sent.length) {
+                    const other = (f) => /^in [A-Z]{3}: /.test(f.what);
+                    m.notTested.push(`the other currencies: the switcher sends ${[...new Set(sent)].join(", ")}, which a read-only target aborts (${m.hard.filter(other).length + m.soft.filter(other).length} reading(s) left out)`);
+                    m.hard = m.hard.filter((f) => !other(f));
+                    m.soft = m.soft.filter((f) => !other(f));
+                }
                 test.info().annotations.push({ type: "currencies", description: `${m.switcher ? `switcher (${m.switcher}): ` : "no switcher: "}${m.tested.join(", ")}` });
                 notes("money", m.notTested);
                 soft(m.soft, "money formatting");

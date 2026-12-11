@@ -39,6 +39,80 @@ try {
     const navs = await I.scrollAfterNav(page, "/r1");
     assert.ok(navs.map((x) => D.scrollDecision(x)).some(Boolean), JSON.stringify(navs));
   });
+  /* 6.1.1 — the false alarms of the first real run (WALKTHRU), each rebuilt as a page that must stay silent */
+  const silent = async (id, path, measure) => t(`${id}: silent on ${path} (a WALKTHRU false alarm)`, async () => {
+    await go(path);
+    assert.deepEqual(await measure(), [], `${id} fired on ${path}`);
+  });
+  await silent("R2", "/", async () => D.litDecision("/", await I.menuItems(page)));
+  await silent("R8", "/fp-r8", async () => D.trailingControls(await I.trailing(page)));
+  await silent("R6", "/fp-r6", async () => D.squeezedText(await I.squeezed(page)));
+  await silent("R7", "/fp-r7", async () => D.paintedOver(await I.glyphCover(page)));
+  await silent("R5", "/fp-r5", async () => {
+    const { moneySanity } = await import("../lib/structure.js");
+    return moneySanity(D.packsFromCards(await I.pricingCards(page)), { rate: null }).filter((f) => !f.soft);
+  });
+  await t("R5: only same-shaped innermost cards are packs (a group around priced items is not one)", async () => {
+    await go("/fp-r5");
+    const cards = await I.pricingCards(page);
+    assert.equal(cards.length, 7, JSON.stringify(cards.map((c) => c.text)));
+    assert.ok(!cards.some((c) => /When you move/.test(c.text)));
+    assert.deepEqual(D.packsFromCards(cards).slice(0, 3).map((p) => [p.price, p.credits]), [[35, 350], [70, 735], [80, 864]]);
+  });
+  await t("R1: an anchor reached by a slow smooth scroll is measured when the scroll has ended (silent on /fp-r1)", async () => {
+    await go("/fp-r1");
+    const navs = await I.scrollAfterNav(page, "/fp-r1", { phone: true });
+    assert.ok(navs.some((n) => n.kind === "anchor"), JSON.stringify(navs));
+    assert.deepEqual(navs.map((x) => D.scrollDecision(x)).filter(Boolean), [], JSON.stringify(navs));
+  });
+  await t("R1: every distinct header link is followed — the second one opens scrolled (/r1-links)", async () => {
+    await go("/r1-links");
+    const navs = await I.scrollAfterNav(page, "/r1-links");
+    assert.deepEqual(navs.filter((n) => n.kind === "header").map((n) => n.to), ["/clean", "/r1-target"], JSON.stringify(navs));
+    assert.ok(navs.map((x) => D.scrollDecision(x)).some((f) => f && /r1-target/.test(f.what)), JSON.stringify(navs));
+    const one = await (async () => { await go("/r1-links"); return I.scrollAfterNav(page, "/r1-links", { take: (h) => h === "/clean" }); })();
+    assert.deepEqual(one.filter((n) => n.kind === "header").map((n) => n.to), ["/clean"], "take() leaves the other links to their owner");
+    assert.ok(one.some((n) => n.others === 1));
+  });
+  await t("R11: pages grouped by frame — a hero page is not compared with legal pages; the legal page with another gap is", async () => {
+    const pages = [];
+    for (const r of ["/r11-hero", "/r11-legal-a", "/r11-legal-b", "/r11-legal-c", "/r11-legal-far"]) { await go(r); pages.push({ route: r, template: "one shell", ...(await I.gaps(page)), where: r }); }
+    const f = D.templateGaps(pages);
+    assert.deepEqual(f.map((x) => x.where), ["/r11-legal-far"], JSON.stringify(f));
+    assert.deepEqual(D.templateGaps(pages.filter((p) => p.route !== "/r11-legal-far")), []);
+  });
+  await t("R14: at a phone width the sign-up form under its stacked intro column is not another layout; at a wide width two-column forms at different heights are", async () => {
+    const boxes = [];
+    for (const r of ["/r14-signin", "/r14-signup"]) { await go(r); boxes.push({ route: r, ...(await I.authBox(page)) }); }
+    assert.equal(boxes[1].stacked, true, JSON.stringify(boxes));
+    assert.equal(boxes[0].stacked, false, JSON.stringify(boxes));
+    assert.deepEqual(D.authGeometry(boxes), []);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const wide = [];
+    for (const r of ["/r14-wide-a", "/r14-wide-b"]) { await go(r); wide.push({ route: r, ...(await I.authBox(page)) }); }
+    await page.setViewportSize({ width: 390, height: 800 });
+    assert.equal(D.authGeometry(wide).length, 1, JSON.stringify(wide));
+  });
+  await t("6.10 from the markup on a DPR 1 page: the same files and verdicts as a page loaded at DPR 2", async () => {
+    const C = await import("../playwright/checks.js");
+    const verdicts = (l) => l.map((x) => `${x.where.replace(site.url, "")} ${x.what}`).sort();
+    for (const width of [390, 1280]) {
+      const r2 = await browser.newContext({ viewport: { width, height: 800 }, deviceScaleFactor: 2 });
+      const p2 = await r2.newPage(); await C.install(p2);
+      await p2.goto(site.url + "/r610", { waitUntil: "load" });
+      await p2.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += innerHeight) { scrollTo(0, y); await new Promise((res) => setTimeout(res, 120)); } scrollTo(0, 0); });
+      await p2.waitForTimeout(600);
+      const old = verdicts(await C.lowResImages(p2));
+      await r2.close();
+      await page.setViewportSize({ width, height: 800 });
+      await go("/r610");
+      const here = await C.lowResImagesAt(page, 2);
+      assert.equal(here.unmeasured, 0);
+      assert.deepEqual(verdicts(here.list), old, `at ${width}`);
+      assert.ok(old.length >= 3, JSON.stringify(old));
+    }
+    await page.setViewportSize({ width: 390, height: 800 });
+  });
   await ctx.close();
 } finally {
   await browser.close();

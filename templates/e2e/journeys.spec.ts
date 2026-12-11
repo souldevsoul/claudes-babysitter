@@ -3,8 +3,9 @@
 // for it here, in the same change. Business acceptance runs from Claude's Babysitter and needs nothing here:
 // footer, cookies, currency, sign-in, 2FA, dead links, one shape and palette.
 //
-//   npm run test:e2e                       prepare (login + crawl) + UI checks + acceptance + this file
-//   npm run test:e2e -- --only product     just this folder
+//   npm run test:e2e                       prepare (login + crawl) + UI checks + acceptance (not this folder)
+//   npx playwright test e2e/               this folder, with the product's own runner — Babysitter never runs the
+//                                          product's specs (6.1.1), and never against a deployment
 //   BASE_URL=http://localhost:3000 LOGIN_EMAIL=… LOGIN_PASSWORD=… npm run test:e2e
 //
 // `user` is a page that is already signed in (storage from `babysitter prepare`).
