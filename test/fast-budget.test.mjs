@@ -15,6 +15,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as B from "../lib/fast-budget.js";
 import { withAffectedMid } from "../lib/fast-plan.js";
+import { classifySkip, ruleOfTitle } from "../lib/skip-kinds.js";
 import { stateDelta, withState } from "../playwright/express.js";
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -192,6 +193,16 @@ try {
     assert.deepEqual(plan.midRoutes, ["public /", "public /faq"]);
     withAffectedMid(plan, { all: true, routes: [] });
     assert.deepEqual(plan.midRoutes, ["public /", "public /faq", "public /about"]);
+  });
+  // WALKTHRU 6.4.0: "money: amounts formatted …" had the id "money:", its skip read "scope: money:: …" and was listed
+  // under "Babysitter decided not to check" as well as under the budget
+  await t("a title whose first word ends in a colon: the budget skip is a by-design scope skip of that rule", () => {
+    const title = "money: amounts formatted the same way in every currency of the switcher";
+    assert.equal(ruleOfTitle(title), "money");
+    const d = B.budgetSkipText({ id: ruleOfTitle(title), title, route: "public /", project: "desktop-1440", minutes: 20, why: "fits" });
+    assert.match(d, /^scope: money: fast budget: not run/);
+    assert.deepEqual({ ...classifySkip({ title, annotations: [{ type: "skip", description: d }] }), reason: "" }, { kind: "scope", rule: "money", reason: "" });
+    assert.equal(B.parseBudgetSkip(d).project, "desktop-1440");
   });
 } finally {
   rmSync(dir, { recursive: true, force: true });

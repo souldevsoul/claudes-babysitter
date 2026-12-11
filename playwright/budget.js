@@ -61,7 +61,7 @@ export function siteGate(info, skip) {
   if (!plan) return true;
   const project = String(info.project.name).replace(/ · .*$/, "");
   const title = info.title;
-  const why = cellGate({ project, route: "site-wide", title, id: String(title).split(" ")[0] });
+  const why = cellGate({ project, route: "site-wide", title, id: String(title).split(" ")[0].replace(/:+$/, "") });
   if (why) { skip(true, why); return false; }
   cellRan({ project, route: "site-wide", title, ms: 0 });
   return true;

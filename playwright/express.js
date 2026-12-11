@@ -918,7 +918,7 @@ const ENG = (() => { try { return loadConfig().engine || {}; } catch { return {}
 const routeBudgetMs = () => { const v = process.env.BABYSITTER_ROUTE_BUDGET_S ?? ENG.routeBudget ?? (isFast() ? 180 : 0); return Math.max(0, Number(v) || 0) * 1000; };
 let WIDEST;
 const widest = () => (WIDEST ??= (() => { try { const v = viewports(loadConfig()); return v.slice().sort((a, b) => b.width - a.width)[0]?.name || null; } catch { return null; } })());
-const ruleId = (title) => String(title).split(" ")[0];
+const ruleId = (title) => String(title).split(" ")[0].replace(/:+$/, ""); // 6.4.0: "money: …" → "money"
 /** Why this check does not run on this page test (a by-design scope skip), or null. */
 function gate(rule, real, shared) {
   shared.budgeted = false;
