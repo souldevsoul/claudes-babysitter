@@ -65,13 +65,14 @@ QUOTEFIELD shape (silent) beside the true positive (still fires). No rule was re
 
 **Measured on QUOTEFIELD** (production, signed out, `--server url`, fast profile, 1 worker, `--affected none`;
 re-triaged against the trial's 265 labelled items): every one of the 105 real items still found; false positives
-119 → 8 at the run, and the 8 left (3.5 Close at 768, 2.22 bottoms, the tilted stacks) are fixed after it and
-checked on production page by page; D3 on the hero phone screen (1) and 2.7/2.4 on the dial block (1) remain. New:
+119 → 8 at the run; 6 of the 8 (3.5 Close at 768, the tilted stacks) and the run's new 2.22 bottom findings were
+fixed after it and checked on production page by page; D3 on the hero phone screen (1) and 2.7/2.4 on the dial block
+(1) remain. New:
 6.4 dial labels 12 px drawn at 7.4 px on a phone (4 items), CO1 "New Company 1" / "New Address 1" / 000000000 on the
 footer, Terms and Contact. Wall time 51.4 min vs 39.6 min, 296 loads vs 213, no worker restart — but the product
 changed between the two runs: `/[locale]/pricing` and the policy layout became templates of their own, so the fast
-profile ran its interactive checks on 4 representative routes instead of 2 (+12.4 min of page work; the 3 routes
-both runs share took 26.1 vs 23.8 min at a slower network: 2.6 vs 2.2 s per load). C2 timed out at 3.8 min before and now passes in 9.8 s (the card offers no Analytics / Marketing, so nothing is browsed); the
+profile ran its interactive checks on 4 representative routes instead of 2 (+12.4 min of page work; the other routes
+took 26.1 vs 23.8 min at a slower network: 2.6 vs 2.2 s per load). C2 timed out at 3.8 min before and now passes in 9.8 s (the card offers no Analytics / Marketing, so nothing is browsed); the
 "3.3 exactly one h1" 32 s reload is gone (/privacy 56 → 10 s); the time budget cut R1, 3.8, FL1, J2, R13 and
 4.5/J1/D4 on the home page at 390 and 1440 (listed in its steps). No SETUP MISSING: the signed-in and stage rules are
 listed as not applicable, and the run exits 1 only for its findings.
