@@ -44,6 +44,10 @@ A fast run does **not** see an interaction bug that exists only on a route that 
 representative — a burger that breaks on /about only, while / represents the frame; a dropdown on /terms that the
 state walk opens fine on /privacy. A full run does. Everything a page shows on load is still checked on every route.
 
+The site-wide checks that are *about* every page lose the most: M1 ("the chosen currency applies on every page")
+visits only the representatives, so on WALKTHRU the fast run did not report that GBP chosen still shows € on 14
+other pages (86 items). If a site's money or language switching matters, run `--full` before a release.
+
 So the freshness gate (`babysitter gate`, `doctor`, the Stop hook) wants a full run every `gate.fullEvery` days (default
 1; 0 turns it off): a fast run is fresh for the change it checked, and once the last full run is older than that, the
 results are reported stale with `e2e --full` as the command. Like every freshness finding it only warns unless
@@ -162,5 +166,29 @@ the measurements below are without it.
 
 ## Measured on WALKTHRU
 
-See the PR of 6.2.0 for the numbers of this release (fast vs full wall time and loads, the findings a fast run does not
-report, the cost of a push that changes two routes).
+Production, signed out, `--server url`, 1 worker, one browser, 16 public routes, 2 templates (/ and /signin represent).
+
+| run | wall | page loads | findings |
+| --- | --- | --- | --- |
+| full (6.1.1) | 62.4 min | 515 | 142 |
+| fast, template grouping, `--affected none` | 27.5 min | 204 | 122 |
+| fast, frame grouping (8 frames at 390) | stopped: ~19 min for the 390 page tests alone | — | — |
+| fast, `--affected /pricing,/about` (a typical push) | 33.3 min | 261 | 128 |
+| fast, `--tabs 2` | 21.8 min | 203 | 123 |
+
+Of the fast run's 27.5 min: prepare 1.3 min, page tests 14.3 min, site-wide 4.4 min, and 7.2 min of Playwright
+restarting the worker after each failed page test (56 restarts × ~7.7 s; WALKTHRU fails a check on nearly every page).
+The two representatives cost 3 min each at 390; every other page test takes 6–15 s.
+
+Lost against the full run: 20 findings, every one an interactive check on a non-representative, unaffected route —
+3.5 / N12 / states (the phone menu) on /faq, /pricing, /terms, /privacy, /work-with-us, /about; 1.2/5.2 dropdowns on
+/faq and /pricing; money formats on /pricing (and 2 of 3 items on /); P1/P2 on /specialist-terms; M1 site-wide
+(above).
+
+`--tabs 2` (swap stayed at 75 %, memory free ≥ 68 %, the guard never dropped a tab): 21.8 min, mostly because half
+as many page tests fail, so Playwright restarts the worker half as often. Its findings differed: the representative of
+the site template was /faq, not / (the page that claims a template first wins, and with two tabs that is a race), so the
+menu findings moved from / to /faq and one money item on / was not reported; and E1 reported a React hydration error
+(#418) on /about at 1440 that the one-tab run did not see — a timing-dependent check, as warned.
+
+With /pricing and /about affected, 14 are lost (their interactive findings come back). Most repeat a bug the representative / already reports (the burger does not close, the menu's tap targets).

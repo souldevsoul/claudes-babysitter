@@ -7,13 +7,20 @@ Earlier releases (4.11.1 and before) are described in the README under "What cha
 **Fast profile (the default of `babysitter e2e`, the pre-push gate and CI on push)** — docs/profiles.md. Every
 read-only check runs on every route × viewport × role, on the route's one load; every interactive check (it clicks,
 hovers, focuses, types, scrolls, navigates or intercepts — 36 of the 115 per-route checks, classified from their code in
-`lib/run-profile.js`, a test keeps the list complete) runs on one representative route per page frame (the grouping of
-R11 and the state walk) per viewport × role, and in full on every route the change reaches (`lib/affected-routes.js`
+`lib/run-profile.js`, a test keeps the list complete) runs on one representative route per page template of the repo (`run.fastGroup`, default "template"; "frame" =
+the rendered page frame, the grouping of R11 and the state walk) per viewport × role, and in full on every route the change reaches (`lib/affected-routes.js`
 over the diff since the last full run, else since main; `--affected /a,/b | none | all`). Each interactive check not
 run is a by-design scope skip naming the route where it ran; the summary counts them. The site-wide tests that act on
 pages (M1, B4, the 6.12 clicks, 1.2's dropdown marks) visit the representative and affected routes. Checks on one load
 are ordered from their class: pure reads → reads at another width (2.5, R6, R7) → hover / focus → open / close →
 navigate, so a route with no interactive check never reloads.
+
+The site-wide content tests (CT15/CT16, CT17–CT22, CT24–CT28) read the default language's copy from the page tests'
+snapshots instead of reopening every route.
+
+**Measured on WALKTHRU** (production, signed out, 1 worker): full 6.1.1 62.4 min / 515 loads → fast 27.5 min / 204
+loads. 7.2 of those minutes are Playwright restarting the worker after each failed page test (56 restarts). A push that changes two routes: 33.3 min / 261 loads. `--tabs 2`: 21.8 min. Lost
+findings: 20 of 142, every one an interactive check on a non-representative route (see docs/profiles.md).
 
 **Full profile**: `--full`, `--profile full`, CI on schedule / deployment_status / workflow_dispatch (the deploy
 workflow template runs `e2e --full`), `run.profile: "full"`. Everything on every route, as 6.1.1.
