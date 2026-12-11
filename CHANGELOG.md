@@ -2,6 +2,44 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.3.0 — no worker restart on findings; M1 on every route in the fast profile (2026-12-11)
+
+**A failed check no longer fails its page test** (docs/express.md). A page test whose checks ran to completion passes at
+the Playwright level; Playwright restarted the worker after every failed page test, and on WALKTHRU (a check fails on
+nearly every page) that was 7.2 of the 6.2.0 fast run's 27.5 min. What a check reports is unchanged: each check is its
+own result — route, role, locale, project, title, items, message, attachments — in the run summary, findings.json,
+report.json (the page test's express-results.json), fix-plan, the hooks; the page test carries a `findings` annotation.
+
+- **Exit code**: `playwright/findings-reporter.js` (first reporter of the config, and added to a `--reporter` on the
+  command line) fails the Playwright run when any check failed, so `e2e`, `test-ui`, CI and a bare
+  `npx playwright test -c …` exit 1 as before; `e2e` also exits 1 whenever the summary counts a failed check.
+- **`--last-failed`**: the reporter adds the page tests with failed checks to Playwright's `.last-run.json`; the rerun
+  narrows them to the failed checks (`.babysitter/express-failed.json`, from the results, as before).
+- **Crashes still fail the page test**: a check that ran out of time, or threw anything other than its finding (an
+  `expect` / `expect.soft` that failed is a finding; a page that did not open, a TypeError, an API call that gave up is
+  a crash). The crashed check is still reported as a failed check, as before.
+
+**M1 is exempt from fast-profile sampling** (docs/profiles.md): it is about every page, so it reads every route in the
+fast profile too — one browser context per audience for the whole test, one switch per currency, one read per route.
+On a read-only target (production, signed out) the switch's POST is aborted, so M1 stays **not tested** there; the
+summary's "Not tested" list says so per currency and how many routes were not read.
+
+**Measured on WALKTHRU** (production, signed out, `--server url`, 1 worker, fast profile, `--affected none`):
+
+| run | wall | page loads | Playwright workers started (restarts) | failed page tests | findings |
+| --- | --- | --- | --- | --- | --- |
+| 6.2.0 fast | 27.5 min | 204 | 56 (55) | 34 page + 14 site-wide | 122 |
+| 6.3.0 fast | 21.6 min | 213 | 24 (23) | 0 page + 14 site-wide | 122 — the same set, item for item |
+| 6.2.0 fast `--tabs 2` | 21.8 min | 203 | 40 (39) | 18 + 14 | 123 |
+| 6.3.0 fast `--tabs 2` | 20.6 min | 204 | 25 (24) | 1 (a crash) + 14 | 123 |
+
+The remaining restarts: ~9 are Playwright starting a worker per project (setup / page tests / site-wide per width), 14
+follow the site-wide tests that fail (normal Playwright tests, unchanged). M1 found nothing either way (its switch is
+aborted on production) but now reads the 16 routes in the default currency: 50 s instead of 14 s. With two tabs the
+representative of the site template was /faq again (a race, as in 6.2.0); R1 crashed once on /faq ("Execution context
+was destroyed") and that page test failed as a crash should; the React #418 on /about that 6.2.0's tab run reported
+was not seen. Memory: free ≥ 64 %, swap unchanged at 74 %.
+
 ## 6.2.0 — run profiles: fast by default, full on demand; optional tabs (2026-12-10)
 
 **Fast profile (the default of `babysitter e2e`, the pre-push gate and CI on push)** — docs/profiles.md. Every
