@@ -148,6 +148,13 @@ code, and a test keeps it complete.
 full run). `--tabs [n]` (off by default, n ≤ 4) runs n pages at once in one browser of one worker, with a memory guard
 that drops to one tab when memory runs short.
 
+**Fast budget (6.4.0)**: a fast run plans to end within `run.fastBudget` minutes (default 20; `--fast-budget <min>`, 0 =
+none) in one worker. The read-only checks on every route and the site-wide tests always run; the interactive checks of
+the representative and affected routes are packed into the time left, by priority (affected routes, then what the last
+run left out, then the checks that close the most tester cards), from the last run's measured cost of each check ×
+route × viewport, re-planned as the run goes. What does not fit is listed ("fast budget: not run", with the route and
+the viewport) and is the first thing the next fast run does. `--full` has no budget. docs/profiles.md.
+
 ## What changed in 6.1.0 (the site's structure, invariants, the push gate)
 
 A tester's 144 cards on five products (docs/coverage-tester-cards.md: each card → the rule or setting that closes it,

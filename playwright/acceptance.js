@@ -57,7 +57,7 @@ export const DEFAULTS = {
  * third party's ("Failed to load resource" console lines are covered by the responses, so they are not counted twice);
  * /favicon.ico is 6.11's. `allow`: regex sources (acceptance.consoleAllow) matched against the message or the URL.
  */
-export function watchConsole(page, { allow = [], origin = null } = {}) {
+function consoleCollector(page, { allow = [], origin = null } = {}) {
     const res = allow.map((x) => { try { return new RegExp(x, "i"); } catch { return null; } }).filter(Boolean);
     const allowed = (s) => res.some((r) => r.test(s));
     const errors = [], failed = [];
@@ -77,17 +77,31 @@ export function watchConsole(page, { allow = [], origin = null } = {}) {
         if (u.origin !== own || /\/favicon\.ico$/.test(u.pathname)) return;
         failed.push({ url: u.pathname + u.search, status: st, type: r.request().resourceType() });
     };
-    page.on("console", onConsole);
-    page.on("pageerror", onPageError);
-    page.on("response", onResponse);
+    return { onConsole, onPageError, onResponse, done: () => consoleFindings({ errors, failed }, allowed) };
+}
+export function watchConsole(page, opts = {}) {
+    const c = consoleCollector(page, opts);
+    page.on("console", c.onConsole);
+    page.on("pageerror", c.onPageError);
+    page.on("response", c.onResponse);
     return {
         stop() {
-            page.off("console", onConsole);
-            page.off("pageerror", onPageError);
-            page.off("response", onResponse);
-            return consoleFindings({ errors, failed }, allowed);
+            page.off("console", c.onConsole);
+            page.off("pageerror", c.onPageError);
+            page.off("response", c.onResponse);
+            return c.done();
         },
     };
+}
+/**
+ * 6.4.0: E1 from what the page engine recorded while the shared load loaded (express.js loadRecord: console, page
+ * errors and responses from the first byte until 500 ms after the open) — the same findings a listener attached
+ * before the load would give, without a load of its own.
+ */
+export function consoleFromRecord(page, events = [], opts = {}) {
+    const c = consoleCollector(page, opts);
+    for (const e of events) (e.kind === "console" ? c.onConsole : e.kind === "pageerror" ? c.onPageError : c.onResponse)(e.obj);
+    return c.done();
 }
 /** E1 — pure: one finding per distinct message / failed URL, the allow-list applied. */
 export function consoleFindings({ errors = [], failed = [] }, allowed = () => false) {

@@ -247,7 +247,9 @@ switch (cmd) {
     break;
   }
   case "e2e": {
-    const env = { ...process.env, BABYSITTER_ROOT: process.env.BABYSITTER_ROOT || process.cwd() };
+    // 6.4.0: the run's start — the fast budget (lib/fast-budget.js) counts the whole run, prepare included
+    const runStart = Date.now();
+    const env = { ...process.env, BABYSITTER_ROOT: process.env.BABYSITTER_ROOT || process.cwd(), BABYSITTER_RUN_START: String(runStart) };
     const ROOT = env.BABYSITTER_ROOT;
     const args = [...rest];
     const take = (flag) => { const i = args.indexOf(flag); if (i < 0) return null; const v = args[i + 1]; args.splice(i, v && !v.startsWith("--") ? 2 : 1); return v || true; };
@@ -273,6 +275,8 @@ switch (cmd) {
     const groupFlag = take("--fast-group");
     if (groupFlag && groupFlag !== true) { if (!["frame", "template"].includes(groupFlag)) { console.error("babysitter e2e: --fast-group frame | template"); process.exit(2); } env.BABYSITTER_FAST_GROUP = groupFlag; }
     const affectedFlag = take("--affected");
+    // 6.4.0: the fast profile's whole-run budget in minutes (run.fastBudget, default 20; 0 = none)
+    const budgetFlag = take("--fast-budget");
     const since = take("--since");
     // 6.0.0 timing: every phase of the run, written to .babysitter/timing.json and shown in the summary
     const phases = [];
@@ -490,7 +494,7 @@ switch (cmd) {
     // template (after the text pass: it knows which roles see the same page). --full-matrix: every route at 5 widths.
     const planOn = fast || (eng === "page" && !fullMatrix);
     if (planOn) {
-      const { buildFastPlan, describeFastPlan } = await import("../lib/fast-plan.js");
+      const { buildFastPlan, describeFastPlan, withAffectedMid } = await import("../lib/fast-plan.js");
       const { loadConfig: lc3, loadRoutes: lr3 } = await import("../playwright/project.js");
       const { pageFamilies } = await import("../lib/page-templates.js");
       process.env.BABYSITTER_ROOT = ROOT;
@@ -499,11 +503,48 @@ switch (cmd) {
       let families = null;
       try { families = pageFamilies(ROOT); } catch { families = null; }
       const plan = buildFastPlan(lr3(lc3()), textPass ? tp : [], { families });
+      // 6.4.0 fast profile: 768 also on every route the change reaches (a changed page is checked at every width)
+      if (prof.profile === "fast" && affectedInfo) withAffectedMid(plan, affectedInfo);
       md(join(ROOT, ".babysitter"), { recursive: true });
       wf(join(ROOT, ".babysitter/fast-plan.json"), JSON.stringify(plan, null, 2));
       env.BABYSITTER_FAST_PLAN = join(ROOT, ".babysitter/fast-plan.json");
       if (!fast) env.BABYSITTER_VIEWPORT_PLAN = "1";
       console.error(`babysitter e2e${fast ? " --fast" : ""}: viewports 390 + 1440, ${describeFastPlan(plan)}; ${Object.keys(plan.drop).length} role duplicate(s) checked once — every check not run is listed as by design scope (--full-matrix: every route at 360/390/768/1280/1440).`);
+    }
+    // 6.4.0 fast budget (lib/fast-budget.js): plan the interactive cells from the last run's costs; the page tests ask it
+    // before each one (playwright/budget.js). The full profile has no budget.
+    let budgetInfo = null;
+    const budgetFile = join(ROOT, ".babysitter/fast-budget.json"), ledgerFile = join(ROOT, ".babysitter/fast-budget-ledger.jsonl");
+    if (prof.profile === "fast" && eng === "page" && !lastFailed) {
+      const B = await import("../lib/fast-budget.js");
+      const { loadConfig: lc4, loadRoutes: lr4, viewports: vp4 } = await import("../playwright/project.js");
+      const { routeKey: rk4 } = await import("../lib/route-selection.js");
+      process.env.BABYSITTER_ROOT = ROOT;
+      const cfg4 = lc4();
+      let bms;
+      try { bms = B.budgetMs({ flag: budgetFlag, cfg: cfg4, env }); } catch (e) { console.error(`babysitter e2e: ${e.message}`); await quit(2); }
+      try { (await import("node:fs")).rmSync(ledgerFile, { force: true }); } catch { }
+      if (bms > 0) {
+        const prev = B.previousRun(join(ROOT, ".babysitter"));
+        const carry = B.carryOf(budgetFile);
+        let fplan = null;
+        try { fplan = JSON.parse(rf(join(ROOT, ".babysitter/fast-plan.json"), "utf8")); } catch { }
+        const routesAll = lr4(cfg4).map(rk4).filter((k) => !fplan?.drop?.[k]);
+        const vpNames = vp4(cfg4, env).map((v) => v.name);
+        const projects = prev ? [...new Set(prev.pages.map((p) => p.project))].filter((p) => vpNames.includes(p)) : [];
+        const grp = env.BABYSITTER_FAST_GROUP || cfg4.run?.fastGroup || "template";
+        const reps = grp === "template" && fplan?.templates?.length ? fplan.templates.map((t) => t.sample) : [...new Set((prev?.cells || []).filter((c) => c.status !== "skipped").map((c) => c.route))];
+        const siteCells = prev ? B.siteTimes(join(ROOT, ".babysitter")) : [];
+        const plan = prev && projects.length ? B.planBudget({ budgetMs: bms, prev, projects, reps, affected: affectedInfo?.all ? "all" : affectedInfo?.routes || [], midProject: fplan?.mid || null, midRoutes: fplan?.midRoutes || null, routes: routesAll, carry, values: B.toolValues(root), siteCells }) : null;
+        if (plan) {
+          wf(budgetFile, JSON.stringify(plan, null, 2));
+          env.BABYSITTER_FAST_BUDGET = budgetFile;
+          env.BABYSITTER_FAST_BUDGET_LEDGER = ledgerFile;
+          const m = (ms) => `${(ms / 60_000).toFixed(1)} min`;
+          budgetInfo = { budgetMs: bms, plan };
+          console.error(`babysitter e2e: fast budget ${m(bms)} (run.fastBudget; --fast-budget <min>, 0 = none) — the last run's numbers leave ${m(plan.availableMs)} for the checks that act on pages after ${m(plan.fixedMs)} of read-only and site-wide work; ${plan.cells.filter((c) => c.run).length} of ${plan.cells.length} interactive check × route × viewport planned${carry.length ? `, ${carry.length} carried over from the last run first` : ""}; the run re-plans as it goes and lists what it leaves out. --full runs every check.`);
+        } else console.error(`babysitter e2e: fast budget ${Math.round(bms / 60_000)} min — no timing of an earlier run here (.babysitter/timing.json), so this run is not budgeted; it measures, and the next fast run plans from it.`);
+      }
     }
     // a --reporter on the command line replaces the config's reporters: keep the JSON report the summary, findings.json,
     // fix-plan and the Stop hook read (a live run with --reporter=line once left nothing to summarise)
@@ -564,6 +605,9 @@ switch (cmd) {
       if (banner) console.error(banner);
       await quit(status || 1);
     }
+    // 6.4.0: what the fast budget left out (the next fast run starts with it)
+    let budgetDone = null;
+    if (budgetInfo) { try { const B = await import("../lib/fast-budget.js"); budgetDone = B.finishBudget(budgetFile, ledgerFile); } catch { } }
     // the summary: what ran, what did not, failures by page, and the command that re-checks only the failures
     try {
       const { summarize } = await import("../lib/run-summary.js");
@@ -574,7 +618,7 @@ switch (cmd) {
       const full = viewports(cfg, { ...env, BABYSITTER_PROFILE: "", VIEWPORTS: "", BABYSITTER_FAST: "", BABYSITTER_FULL_MATRIX: "1" }).map((v) => v.name);
       const byDesign = planOn ? full.filter((v) => !vps.includes(v)) : [];
       const RUN = existsSync(join(ROOT, "node_modules/claudes-babysitter/bin/babysitter.mjs")) ? "npx --no babysitter" : `node ${relative(ROOT, join(root, "bin/babysitter.mjs")) || join(root, "bin/babysitter.mjs")}`;
-      const sum = summarize({ root: ROOT, only, args, cfg, configured: { viewports: planOn ? vps : full }, byDesign: byDesign.length ? [`viewports ${byDesign.join(", ")} (${fast ? "--fast" : "viewport plan"}: 390 + 1440 for every route, 768 on a sample; --full-matrix runs every width)`] : [], lastFailed, selection, textPass, phases, engine: eng, profile: prof.profile, rerun: `${RUN} e2e --skip-prepare --last-failed${only ? ` --only ${only}` : ""}${env.BABYSITTER_PROFILE === "quick" ? " --quick" : ""}${eng === "express" ? " --express" : eng === "classic" ? " --classic" : ""}` });
+      const sum = summarize({ root: ROOT, only, args, cfg, configured: { viewports: planOn ? vps : full }, byDesign: byDesign.length ? [`viewports ${byDesign.join(", ")} (${fast ? "--fast" : "viewport plan"}: 390 + 1440 for every route, 768 on a sample; --full-matrix runs every width)`] : [], lastFailed, selection, textPass, phases, engine: eng, profile: prof.profile, budget: budgetDone, rerun: `${RUN} e2e --skip-prepare --last-failed${only ? ` --only ${only}` : ""}${env.BABYSITTER_PROFILE === "quick" ? " --quick" : ""}${eng === "express" ? " --express" : eng === "classic" ? " --classic" : ""}` });
       console.log(`\n${sum.text}`);
       if (sum.textBlocking && !status) status = 1;
       // 6.3.0: a page test with failed checks passes at the Playwright level (no worker restart); the findings reporter
@@ -595,6 +639,6 @@ switch (cmd) {
   case "after-merge": node("bin/after-merge.mjs", rest); break;
   case "misses": node("bin/misses.mjs", rest); break;
   default:
-    console.log("usage: babysitter <init|update|check|version-check|doctor|structure|gate|audit|content|prepare|test-ui|e2e|fix-plan|after-merge|misses> [...]\n  e2e [--skip-prepare] [--quick] [--only ui|acceptance|content] [--last-failed] [--full | --changed | --since <ref>] [--full-matrix] [--server build|dev|url] [--allow-signin-remote] [--classic | --express] [--no-cache]\n  init [repo] [--new|--existing] [--link|--vendor] [--ci] [--url URL] [--dev-url URL] [--dry-run] [--no-install] [--yes] [--force]");
+    console.log("usage: babysitter <init|update|check|version-check|doctor|structure|gate|audit|content|prepare|test-ui|e2e|fix-plan|after-merge|misses> [...]\n  e2e [--skip-prepare] [--quick] [--only ui|acceptance|content] [--last-failed] [--full | --changed | --since <ref>] [--full-matrix] [--server build|dev|url] [--allow-signin-remote] [--classic | --express] [--no-cache] [--fast-budget <min>]\n  init [repo] [--new|--existing] [--link|--vendor] [--ci] [--url URL] [--dev-url URL] [--dry-run] [--no-install] [--yes] [--force]");
     process.exit(cmd ? 2 : 0);
 }

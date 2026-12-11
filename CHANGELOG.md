@@ -2,6 +2,43 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.4.0 — the fast budget: a whole fast run in ~20 minutes in one worker (2026-12-11)
+
+QUOTEFIELD's fast run (6.3.1, one worker, production, signed out) took 51.4 min, 29.7 of them in the checks that act
+on the 5 representative pages. The owner's Mac runs one browser in one worker (parallel browsers fill RAM and swap), so
+a fast run now plans to end within a time budget and says what it left out. docs/profiles.md.
+
+**Whole-run budget** (`run.fastBudget`, minutes, default 20; `--fast-budget <min>`; 0 = none; the full profile has
+none — `lib/fast-budget.js`, `playwright/budget.js`). Always run: every read-only check on every route, the site-wide
+tests, M1 on every route. Budgeted: each interactive check × route × viewport on the representative and affected
+routes, and the site-wide 6.12 clicks and B4. Planned before Playwright from the last run's measured cost of each cell
+(`timing.json` now keeps them as `cells` / `pages`; a run before 6.4.0 is read from its `report.json`), in priority
+order: affected routes → what the last fast run left out (rotation: a few runs cover everything) → value (the tester
+cards the check closes, docs/coverage-tester-cards.md; +1 for a check from a tester / BQA card) → 390 / 1440 before
+768 → cheaper. At run time each cell asks before it runs: the cells still open are packed, in that order, into the
+budget − the wall clock so far − the read-only work still ahead (scaled by how this run compares with the last). A cell
+that does not fit is a by-design scope skip `fast budget: not run — "<check>" on <route> at <viewport> …`, listed in
+the summary by route and viewport, and kept in `.babysitter/fast-budget.json` for the next run. A run with no earlier
+timing is not budgeted (it measures; the next one plans).
+
+**Read-only checks no longer cost reloads.** They took 0.01–0.5 s each; the reloads between them were the cost (a route
+with no interactive check was loaded 3 times per viewport):
+- E1 reads what the page engine recorded from the shared load's first byte (console errors, page errors, 4xx/5xx
+  responses, until 500 ms after the open — the window it listened to on a load of its own). Not cached.
+- 2.5 / R6 (at 360) and R7 (at 1024) resize the page; the width is put back after the check and the page compared with
+  its pristine print (300 ms for resize handlers), so the next check gets the same load when nothing changed.
+
+**768** also on every route the change reaches (390 + 1440 on every route; 768 on one route per template, as before).
+
+**Consent kept**: the cookie choice made before the interactive checks (6.3.1) is carried into the page test's later
+contexts (only the cookies / storage the click stored, over the role's storage); it was lost at the first reload.
+
+**Measured** (production, signed out, fast, 1 worker): QUOTEFIELD 51.4 → 18.0 min, 296 → 89 loads (211 interactive
+cells run, 254 listed as not run); WALKTHRU 21.6 → 21.5 min on the first run (planned from 6.3.0 numbers without CO1),
+19.1 min on the second (61 of the first run's deferred cells ran first). Every earlier finding found again, deferred
+by name, or a 6.3.1 false-alarm fix; details in docs/profiles.md. A rule id taken from a title's first word drops a
+trailing colon ("money:"), so its skips are classified (they were listed as "decided not to check").
+
 ## 6.3.1 — the QUOTEFIELD trial: 26 false alarms fixed, a time budget per page, rendered text size, placeholder company (2026-12-11)
 
 From the QUOTEFIELD production trial (6.3.0, fast profile, 1 worker, signed out): 39.6 min, 265 items, 119 false

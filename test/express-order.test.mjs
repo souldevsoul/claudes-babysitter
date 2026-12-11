@@ -18,7 +18,12 @@ const DIR = join(TOOL, "test/fixtures/express/order");
 const HTML = `<!doctype html><html><head><style>body{margin:0;font:16px Arial;color:#111}#h:hover{color:#b00}.box{width:40px;height:40px;background:#ccc}</style></head>
 <body><p id="t">Text</p><p><a id="h" href="#">Hover me</a> <button id="add" onclick="const d=document.createElement('div');d.className='box';document.body.append(d)">Add</button> <input id="f"></p>
 <div class="box"></div><div id="menu" hidden>Menu</div><div style="height:3000px"></div></body></html>`;
-const srv = createServer((req, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end(HTML); });
+// 6.4.0: a page that logs an error, throws later and asks for a missing image while it loads (E1 reads the shared load)
+const CONSOLE = `<!doctype html><html><head><title>c</title></head><body><p>Console</p><img src="/missing.png" alt="" width="4" height="4"><script>console.error("boom on load");setTimeout(()=>{ notDefinedAnywhere(); }, 50);</script></body></html>`;
+const srv = createServer((req, res) => {
+  if (req.url.startsWith("/missing")) { res.writeHead(404, { "content-type": "text/plain" }); return res.end("no"); }
+  res.writeHead(200, { "content-type": "text/html" }); res.end(req.url.startsWith("/console") ? CONSOLE : HTML);
+});
 await new Promise((r) => srv.listen(0, "127.0.0.1", r));
 const BASE = `http://127.0.0.1:${srv.address().port}`;
 const root = mkdtempSync(join(tmpdir(), "bs-order-"));
@@ -63,6 +68,20 @@ try {
     assert.ok(E.express.loads < E.express.rules, `${E.express.loads} loads for ${E.express.rules} checks`);
     const shared = E.list.filter((r) => r.express?.served === "shared").map((r) => r.title);
     assert.ok(shared.length >= 1, "at least one check reused the loaded page");
+  });
+  // 6.4.0: a check that reads the page at another width (2.5 / R6 / R7) no longer costs the next one a reload — the
+  // width is put back and the page compared with its pristine print
+  await t("a resize is undone: the check after it is served the same load, and still sees the pristine page", () => {
+    const r = E.list.find((x) => x.title === "read after viewport");
+    assert.equal(r.status, "passed");
+    assert.equal(r.express?.served, "shared", JSON.stringify(r.express));
+  });
+  await t("E1's record: the shared load's console errors, page errors and 4xx responses — what a listener before the load saw", () => {
+    const r = E.list.find((x) => x.title === "console and failed requests while loading");
+    const n = N.list.find((x) => x.title === "console and failed requests while loading");
+    assert.equal(n.status, "passed", n.error);
+    assert.equal(r.status, "passed", r.error);
+    assert.equal(r.express?.served, "shared", "read from the load the checks before it used, no load of its own");
   });
 } finally { srv.close(); rmSync(root, { recursive: true, force: true }); }
 if (failed) process.exit(1);

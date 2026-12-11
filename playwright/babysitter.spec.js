@@ -14,6 +14,7 @@ import { scope, config, decision } from "./skip.js";
 import { readOrOpen, noteTally, allSnapshots, fastRoutesFor } from "./snapshots.js";
 import "./collectors.js";
 import { cfg, ROUTES, STRICT, allow, fmt, goto, open, hard, soft, registerRoutes } from "./suites/babysitter.js";
+import { siteGate } from "./budget.js";
 // the checks of every route (playwright/suites/babysitter.js): their own tests in the classic engine; in the page engine
 // (the default) they run inside the one page test of each route (page.spec.js) and this call registers nothing
 registerRoutes();
@@ -26,6 +27,8 @@ registerRoutes();
 test.describe("site-wide interactions", () => {
     test("6.12 every interactive element animates what it shows, hides or changes [P59]", async ({ browser }, info) => {
         test.skip(!/mobile-390|desktop-1440/.test(info.project.name), scope("*", "run at one mobile and one desktop width"));
+        // 6.4.0 fast budget: it acts on the representative pages; it runs when the run's budget has room (playwright/budget.js)
+        siteGate(info, test.skip);
         const mo = cfg.motion || {};
         const max = Number(mo.maxClicks ?? 30);
         const clickBudget = Number(mo.clickBudget ?? 20_000); // one click, judged and toggled back

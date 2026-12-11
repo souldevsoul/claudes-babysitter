@@ -1,3 +1,101 @@
+# 6.4.0 — the fast budget: a whole run in ~20 minutes, one worker
+
+The owner's Mac runs one browser in one worker (parallel browsers fill RAM and swap). QUOTEFIELD's fast run took 51.4
+min in 6.3.1: 2 min prepare, 3.7 min of page tests on the 12 routes nobody samples away (read-only checks), 34.8 min on
+the 5 representative routes (29.7 of them in the checks that act on the page), 11.0 min of site-wide tests and the
+worker restarts after them. So the time goes into the interactive checks of the representatives, and a fast run that
+must end in ~20 minutes has to choose among them.
+
+## The budget
+
+`run.fastBudget` (minutes, default **20**; `--fast-budget <min>`, `BABYSITTER_FAST_BUDGET_MIN`; 0 / `"off"` = none).
+The full profile (`--full`, nightly / deploy CI) has no budget. `lib/fast-budget.js`, `playwright/budget.js`.
+
+**Always run, whatever the time**: every read-only check on every route × viewport × role, every site-wide test
+except the two below, M1 on every route (exempt since 6.3.0).
+
+**Budgeted**: the interactive checks (lib/run-profile.js `INTERACTIVE`) on the representative routes and the affected
+routes — each check × route × viewport is a *cell* — and the two site-wide tests that act on the representative pages
+(6.12 every interactive element animates, B4 one conversion everywhere).
+
+**The plan** (bin e2e, before Playwright; `.babysitter/fast-budget.json`): the cost of every cell from the last run
+(`.babysitter/timing.json` `cells`, else the last `report.json`); a cell it did not measure gets the check's cost at
+that width, else anywhere, else 15 s. The fixed work (outside Playwright, the read-only time of every page test this run
+opens, the site-wide tests) comes from the same run. The cells are ordered:
+
+1. the routes the change reaches (affected);
+2. the cells the last fast run left out, in its order — **rotation**: what one run defers is the first thing the next
+   one does, so a few runs cover everything;
+3. the rest by value — 1 + the tester cards the check closes (docs/coverage-tester-cards.md: R1 7, 1.20 3 …) + 1 when
+   the check came from a tester / BQA card — then 390 and 1440 before 768, then the cheaper cell first.
+
+**At run time** every budgeted cell asks before it runs (after every other reason to skip it): the time left is the
+budget − the wall clock since the run started (prepare included) − the read-only work still ahead (the page tests not
+yet run and the site-wide tests, scaled by how this run's read-only time compares with the last run's so far); the
+cells still open are packed into it in priority order, and the cell runs only if it is packed. A slower network or a
+faster tool corrects the plan as the run goes; the priority order holds. A run with no earlier timing is not budgeted:
+it measures, and the next one plans (said at the start).
+
+**What does not fit** is a by-design scope skip — `fast budget: not run — "R1 after a navigation …" on /pricing at
+mobile-390: the run's 20-min budget (run.fastBudget) went to higher-priority checks; the next fast run starts with it` —
+listed in the summary per route and viewport ("Fast budget: …"), and kept in `.babysitter/fast-budget.json`
+(`result.deferred`) for the next run. The 6.3.1 per-page backstop (`engine.routeBudget`, 180 s) stays.
+
+## Cheaper read-only checks (measured: they were reloads)
+
+On QUOTEFIELD the read-only checks themselves took ~0.01–0.5 s each; what cost was the reloads between them. A page
+test of a route with no interactive checks loaded the page 3 times:
+
+- **E1** listened to the console and the network from its own load (+1 load per route at 1440, and the next check —
+  H2 — reloaded after it). The page engine now records console errors, page errors and 4xx/5xx responses of every
+  load from its first byte; E1 reads that record up to 500 ms after the open (the window it listened to before) on the
+  shared load. It is kept out of the result cache. Classic engine: unchanged.
+- **2.5, R6 (at 360) and R7 (at 1024)** resized the page, which marked it changed, so the next check reloaded (+2
+  loads per route at 390). A resize is now undone like a hover: after the check the width is put back, the page waits
+  300 ms for resize handlers and transitions, and its print is compared with the pristine one — equal, the next check
+  is served the same load; different (a re-render, another image file), it reloads as before.
+
+## 768
+
+390 and 1440 on every route; 768 on one route per page template (the home page always) **and, since 6.4.0, on every
+route the change reaches**. The full profile keeps the same viewport plan; `--full-matrix` runs every route at every
+width.
+
+## Load cost
+
+- The cookie choice made before the interactive checks (6.3.1, never "Accept all") is carried into every later context
+  of the page test: only the cookies and storage entries the click added or changed, laid over the role's storage. In
+  6.3.1 it was lost at the first reload (each reload is a fresh context), so the card came back.
+- Analytics and tracking requests were already answered with an empty 204 (6.0.0), and the open already waits for
+  DOMContentLoaded + a quiet network + fonts, not `networkidle`. Fonts and other third-party requests are not blocked:
+  fonts change the layout the checks measure, and E1 / C2 read third-party requests.
+
+## Measured (production, signed out, `--server url`, fast, 1 worker, `--affected none`)
+
+| run | wall | page loads | interactive cells run / not run (budget) |
+| --- | --- | --- | --- |
+| QUOTEFIELD 6.3.1 | 51.4 min | 296 | all on 5 representatives (no budget) |
+| **QUOTEFIELD 6.4.0** | **18.0 min** | **89** | 211 / 254 |
+| WALKTHRU 6.3.0 | 21.6 min | 213 | all on the representatives (no budget) |
+| **WALKTHRU 6.4.0, 1st run** | **21.5 min** | 156 | 285 / 201 |
+| **WALKTHRU 6.4.0, 2nd run** | **19.1 min** | 182 | 160 / 326 — 61 of the first run's 201 ran first |
+
+- QUOTEFIELD: the read-only work on 12 non-representative routes no longer reloads (E1 on the shared load, the
+  resizes undone): 3 loads per page test → 1. The budget planned from the 6.3.1 run's numbers (0.5 min left for
+  interactive cells, because those numbers still had the reloads); re-planned at run time it ran 211 cells, and the
+  run ended 2 min under the budget.
+- WALKTHRU's first run went 1.5 min over: it planned from a 6.3.0 run, which had no CO1 (51 s) and whose site-wide
+  tests took 50 s less; the second run, planned from the first, ended at 19.1 min. A run planned from another version's
+  numbers can miss by its new tests; the next one corrects it.
+- Findings: every item of the earlier run was found again, reported as `fast budget: not run` (route + viewport), or is
+  a 6.3.1 false-alarm fix (2.22 bottom-aligned heads, 2.7/2.4 tilted stacks, S5 / 2.23 grouping, D1 dev kit, A11, 1.20
+  case, R11, 2.15 pixel-confirmed, states 1.9 ring, N12 Close at its point — the 6.3.1 tool on QUOTEFIELD was a build
+  before those fixes). One more: on QUOTEFIELD /pricing at 390 "states" reported 11 px pack labels after "Previous
+  pack" / "Next pack" in 6.3.1; in 6.4.0 the cookie card was no longer over the carousel (the choice is carried), so
+  states opened the carousel card first and its own time budget (`states.pageBudget`) ended before the arrows — named
+  in the page's "not tested" list, not silent.
+- Second WALKTHRU run against the first: every finding of the first found again or deferred (0 lost).
+
 # 6.2.0 — run profiles: `fast` (default) and `full`; optional tabs
 
 A full run of WALKTHRU production (16 public routes, signed out, one worker) took 62 minutes in 6.1.1, and 39 of them

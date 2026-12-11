@@ -3,7 +3,7 @@
 // did. In a normal run every check has its own fresh page; in express mode the later checks must still see the
 // pristine page. Plus: test.skip inside a check, expect.soft, a check that runs out of time, a check that touches the
 // page before opening it (it gets its own fresh page), and test.info() annotations.
-import { test, expect, describeRoute, opener } from "../../../../playwright/express.js";
+import { test, expect, describeRoute, opener, EXPRESS, loadRecord } from "../../../../playwright/express.js";
 
 const open = opener("order", async (page, path) => {
   await page.goto(path);
@@ -63,6 +63,29 @@ for (const route of [{ path: "/order", auth: false }]) {
       await open(page, route.path);
       const list = [{ what: "a box sticks out", where: "#t" }];
       expect(list, list.map((o) => `  • ${o.what} — ${o.where}`).join("\n")).toEqual([]);
+    });
+  });
+}
+
+// 6.4.0: E1's way — read what the shared load recorded from its first byte; on its own page, listen before the load
+const WANT = ["console: boom on load", "pageerror: notDefinedAnywhere is not defined", "response: 404 /missing.png"];
+const seen = (ev) => ev.map((e) => (e.kind === "console" ? (e.obj.type() === "error" ? `console: ${e.obj.text()}` : null) : e.kind === "pageerror" ? `pageerror: ${e.obj.message}` : e.obj.status() >= 400 ? `response: ${e.obj.status()} ${new URL(e.obj.url()).pathname}` : null)).filter((x) => x && !/Failed to load resource/.test(x)).sort();
+for (const route of [{ path: "/console", auth: false }]) {
+  describeRoute(route, route.path, () => {
+    test("a read first", async ({ page }) => { await open(page, route.path); expect(await page.title()).toBe("c"); });
+    test("console and failed requests while loading", async ({ page }) => {
+      if (EXPRESS) {
+        await open(page, route.path);
+        const ev = await loadRecord(page, 300);
+        if (ev) { expect(seen(ev)).toEqual(WANT); return; }
+      }
+      const ev = [];
+      page.on("console", (m) => ev.push({ kind: "console", obj: m }));
+      page.on("pageerror", (e) => ev.push({ kind: "pageerror", obj: e }));
+      page.on("response", (r) => ev.push({ kind: "response", obj: r }));
+      await open(page, route.path);
+      await page.waitForTimeout(300);
+      expect(seen(ev)).toEqual(WANT);
     });
   });
 }
