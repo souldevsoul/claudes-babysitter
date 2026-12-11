@@ -33,6 +33,12 @@ with no interactive check was loaded 3 times per viewport):
 **Consent kept**: the cookie choice made before the interactive checks (6.3.1) is carried into the page test's later
 contexts (only the cookies / storage the click stored, over the role's storage); it was lost at the first reload.
 
+**Measured** (production, signed out, fast, 1 worker): QUOTEFIELD 51.4 → 18.0 min, 296 → 89 loads (211 interactive
+cells run, 254 listed as not run); WALKTHRU 21.6 → 21.5 min on the first run (planned from 6.3.0 numbers without CO1),
+19.1 min on the second (61 of the first run's deferred cells ran first). Every earlier finding found again, deferred
+by name, or a 6.3.1 false-alarm fix; details in docs/profiles.md. A rule id taken from a title's first word drops a
+trailing colon ("money:"), so its skips are classified (they were listed as "decided not to check").
+
 ## 6.3.1 — the QUOTEFIELD trial: 26 false alarms fixed, a time budget per page, rendered text size, placeholder company (2026-12-11)
 
 From the QUOTEFIELD production trial (6.3.0, fast profile, 1 worker, signed out): 39.6 min, 265 items, 119 false

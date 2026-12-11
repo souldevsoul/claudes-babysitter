@@ -70,6 +70,32 @@ width.
   DOMContentLoaded + a quiet network + fonts, not `networkidle`. Fonts and other third-party requests are not blocked:
   fonts change the layout the checks measure, and E1 / C2 read third-party requests.
 
+## Measured (production, signed out, `--server url`, fast, 1 worker, `--affected none`)
+
+| run | wall | page loads | interactive cells run / not run (budget) |
+| --- | --- | --- | --- |
+| QUOTEFIELD 6.3.1 | 51.4 min | 296 | all on 5 representatives (no budget) |
+| **QUOTEFIELD 6.4.0** | **18.0 min** | **89** | 211 / 254 |
+| WALKTHRU 6.3.0 | 21.6 min | 213 | all on the representatives (no budget) |
+| **WALKTHRU 6.4.0, 1st run** | **21.5 min** | 156 | 285 / 201 |
+| **WALKTHRU 6.4.0, 2nd run** | **19.1 min** | 182 | 160 / 326 — 61 of the first run's 201 ran first |
+
+- QUOTEFIELD: the read-only work on 12 non-representative routes no longer reloads (E1 on the shared load, the
+  resizes undone): 3 loads per page test → 1. The budget planned from the 6.3.1 run's numbers (0.5 min left for
+  interactive cells, because those numbers still had the reloads); re-planned at run time it ran 211 cells, and the
+  run ended 2 min under the budget.
+- WALKTHRU's first run went 1.5 min over: it planned from a 6.3.0 run, which had no CO1 (51 s) and whose site-wide
+  tests took 50 s less; the second run, planned from the first, ended at 19.1 min. A run planned from another version's
+  numbers can miss by its new tests; the next one corrects it.
+- Findings: every item of the earlier run was found again, reported as `fast budget: not run` (route + viewport), or is
+  a 6.3.1 false-alarm fix (2.22 bottom-aligned heads, 2.7/2.4 tilted stacks, S5 / 2.23 grouping, D1 dev kit, A11, 1.20
+  case, R11, 2.15 pixel-confirmed, states 1.9 ring, N12 Close at its point — the 6.3.1 tool on QUOTEFIELD was a build
+  before those fixes). One more: on QUOTEFIELD /pricing at 390 "states" reported 11 px pack labels after "Previous
+  pack" / "Next pack" in 6.3.1; in 6.4.0 the cookie card was no longer over the carousel (the choice is carried), so
+  states opened the carousel card first and its own time budget (`states.pageBudget`) ended before the arrows — named
+  in the page's "not tested" list, not silent.
+- Second WALKTHRU run against the first: every finding of the first found again or deferred (0 lost).
+
 # 6.2.0 — run profiles: `fast` (default) and `full`; optional tabs
 
 A full run of WALKTHRU production (16 public routes, signed out, one worker) took 62 minutes in 6.1.1, and 39 of them
