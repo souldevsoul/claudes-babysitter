@@ -641,11 +641,29 @@ export async function twoColumnRule(page) {
          align-self: end) puts the right column's last line on the left one's last line — the top of the right column
          lands wherever its height puts it. Compared by its bottom edge (ink to ink), it is one rule of its own. */
       if (/end/.test(R.cs(b).alignItems) || /end/.test(R.cs(right).alignSelf)) {
-        const lastInk = (el) => { const rs = R.inkRects(el); return rs.length ? Math.max(...rs.map((x) => x.bottom)) : null; };
-        const lb = lastInk(left), rb2 = lastInk(right);
+        // what `end` aligns is the boxes: the last block's content edge (its last line BOX), not the glyphs — a 44 px
+        // heading and a 16 px intro on one line box differ by their half-leading and descenders (12–15 px on QUOTEFIELD)
+        const lastBox = (el) => {
+          let e = el;
+          // down to the last line's block — but a box that paints its own edge (a card: background, border, shadow) or an
+          // inline-level control is the edge itself (QUOTEFIELD hero: a brief card's padded content is not its edge)
+          const edge = (x) => { const c = R.cs(x); return /^inline/.test(c.display) || R.painted(x) || c.boxShadow !== "none"; };
+          for (; !edge(e);) {
+            // a block that holds text of its own (a sentence with a link in it) is the last line's block
+            if (Array.from(e.childNodes).some((n) => n.nodeType === 3 && n.data.trim())) break;
+            const k = Array.from(e.children).filter((c) => R.vis(c) && (c.innerText || "").trim());
+            if (!k.length) break;
+            const next = k[k.length - 1];
+            if (/^inline/.test(R.cs(next).display) && !R.painted(next)) break; // inline text: its block is the line's
+            e = next;
+          }
+          const cs = R.cs(e), r = e.getBoundingClientRect();
+          return r.height ? r.bottom - (edge(e) ? 0 : parseFloat(cs.paddingBottom) + parseFloat(cs.borderBottomWidth)) : null;
+        };
+        const lb = lastBox(left), rb2 = lastBox(right);
         if (lb === null || rb2 === null) continue;
         const d = rb2 - lb;
-        const lt = (left.innerText || "").trim().split("\n")[0].slice(0, 30);
+        const lt = ((left.innerText || "").trim().split("\n").filter((x) => x.trim()).pop() || "").slice(0, 30);
         if (Math.abs(d) <= 6) rules.push({ rule: "bottom", name: "the last line", where: window.__uiDescribe(b), text: lt, comp: R.sig(b) });
         else if (Math.abs(d) > 12) hard.push(R.f(right, `the right column ends ${Math.round(Math.abs(d))}px ${d < 0 ? "above" : "below"} the last line of the left one ("${lt}") though the block aligns them at the bottom (align-items: end): it lines up with nothing — end both columns on one line [2.22]`));
         continue;

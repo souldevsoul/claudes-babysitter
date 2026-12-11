@@ -578,7 +578,11 @@ export async function alignment(page, { figureAlign = "right" } = {}) {
     const skip = (e) => !!e.closest("header, [role=banner], nav, [role=dialog], dialog, [role=menu], [role=listbox], table, [role=table], [role=grid], svg") || W.__uiOverlay(e);
     const seen = new Set();
     const parents = Array.from(document.body.querySelectorAll("*")).filter((p) => p.children.length >= 2 && p.getBoundingClientRect().width >= 200 && W.__uiVisible(p) && !skip(p));
+    // 6.3.1: a stack inside a tilted / scaled ancestor (QUOTEFIELD's quote paper, the brief document) is measured in a
+    // slanted frame: every line's left edge moves with its height, so siblings drift by tan(angle) × the gap
+    const bentUp = (e) => { for (let x = e; x && x !== document.body; x = x.parentElement) if (bent(x)) return true; return false; };
     for (const p of parents) {
+      if (bentUp(p)) continue;
       const pr = p.getBoundingClientRect(), pcs = getComputedStyle(p);
       const kids = Array.from(p.children).filter((c) => W.__uiVisible(c) && flow(c) && c.getBoundingClientRect().width >= 40 && c.getBoundingClientRect().height >= 12 && !/^(BR|HR|SCRIPT|STYLE)$/.test(c.tagName));
       if (kids.length < 2) continue;

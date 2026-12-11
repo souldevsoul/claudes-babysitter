@@ -3213,7 +3213,18 @@ export async function mobileMenu(page, allowLightWeights = false) {
         for (const o of txt.hard)
             hard.push({ ...o, what: `open mobile menu: ${o.what} [6.4]` });
         eye = txt.eye;
-        const geo = await page.evaluate(menuGeometry, m.headerBottom);
+        // 6.3.1: a burger width that is a tablet's (< 1024) is measured as a finger meets it: touch emulated for the tap
+        // sizes, so (pointer: coarse) hit areas count (QUOTEFIELD's .qf-hit::before is 44 px only on touch screens;
+        // at 768 the run did not emulate touch and its Close menu was 84×36)
+        let cdp = null;
+        const vw = page.viewportSize()?.width || 0;
+        if (vw < 1024 && !(await page.evaluate(() => matchMedia("(pointer: coarse)").matches).catch(() => true))) {
+            cdp = await page.context().newCDPSession(page).catch(() => null);
+            if (cdp) await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }).catch(() => { cdp = null; });
+        }
+        let geo;
+        try { geo = await page.evaluate(menuGeometry, m.headerBottom); }
+        finally { if (cdp) { await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }).catch(() => { }); await cdp.detach().catch(() => { }); } }
         hard.push(...geo.hard);
         soft.push(...geo.soft);
         const hx = await horizontalOverflow(page);

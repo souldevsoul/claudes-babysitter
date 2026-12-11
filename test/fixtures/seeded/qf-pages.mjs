@@ -8,7 +8,7 @@ ${head}</style></head><body>${header}<main>${body}</main></body></html>`;
 const burger = ({ closes = true } = {}) => doc(`<h1>Menu page</h1><p>Body text.</p><div style="height:1400px"></div>`, {
   head: `header{position:sticky;top:0;height:64px;background:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:10}
   .burger,.close{position:relative;width:84px;height:36px;border-radius:8px;border:0;background:#222;color:#fff;font:600 14px system-ui}
-  .close::before{content:"";position:absolute;left:0;right:0;top:-4px;height:44px}
+  @media (pointer: coarse){.close::before{content:"";position:absolute;left:0;right:0;top:-4px;height:44px}}
   #panel{position:fixed;inset:0;background:#fff;z-index:50;display:none;padding:14px 16px}
   #panel[data-open]{display:block}
   #panel .top{display:flex;justify-content:flex-end;height:36px}
@@ -49,11 +49,11 @@ const groups = (bad) => doc(`${["How it works", "The brief", "Prices"].map((t) =
 
 const align = (bad) => doc(`<div class="col">
   <p>From the quote, a column of text.</p>
-  <div class="qr"><div class="paper">From: Example Removals A — Re: Moving a 2-bed flat, the quote as the pro sent it.</div></div>
+  <div class="qr"><div class="paper"><p>From: Example Removals A</p><p>Re: Moving a 2-bed flat, the quote as the pro sent it, with every line of it.</p><p>Deposit 20% to hold the date. Regards, A</p><p>Sent 9 Jan, 10:42</p></div></div>
   <form class="f"><div class="consent"><button type="button" role="checkbox" aria-checked="false" class="hit"><span class="box"></span></button><label>I am 16 or older and accept the Terms</label></div></form>
   <p${bad ? ' style="margin-left:5px"' : ""}>Another paragraph of the column.</p>
   <p>And one more.</p></div>`, {
-  head: `.col{width:600px} .paper{background:#f4efe4;padding:16px;transform:rotate(-1deg);box-shadow:0 8px 24px #0003}
+  head: `.col{width:600px} .paper{background:#f4efe4;padding:16px;transform:rotate(-2deg);box-shadow:0 8px 24px #0003}
   .consent{display:flex;align-items:flex-start;gap:12px} .hit{width:40px;height:40px;margin:-10px;background:none;border:0;padding:0;display:inline-flex;align-items:center;justify-content:center}
   .box{width:20px;height:20px;border:1px solid #555;border-radius:4px;background:#fff;display:block}`,
 });

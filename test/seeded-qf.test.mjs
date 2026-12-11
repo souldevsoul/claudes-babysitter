@@ -152,12 +152,15 @@ else {
       assert.ok(!/"Close menu"/.test(all), all);
       assert.ok(/"€ EUR" is a 104×36px tap target — under 44×44 px on a touch screen/.test(all), all);
     });
-    await t("3.5 at a tablet width without touch: the message does not claim a touch screen", async () => {
+    await t("3.5 at a tablet width (no touch in the context): touch is emulated for the tap sizes, so a (pointer: coarse) hit area counts; Currency still fires", async () => {
       const tab = await mk(768);
       await go(tab.page, "/qf-burger");
+      assert.equal(await tab.page.evaluate(() => matchMedia("(pointer: coarse)").matches), false);
       const r = await C.mobileMenu(tab.page);
-      const all = whats(r.soft).join("\n");
-      assert.ok(/for a finger/.test(all) && !/on a touch screen/.test(all), all);
+      const all = whats([...r.hard, ...r.soft]).join("\n");
+      assert.ok(!/"Close menu"/.test(all), all);
+      assert.ok(/"€ EUR" is a 104×36px tap target/.test(all), all);
+      assert.equal(await tab.page.evaluate(() => matchMedia("(pointer: coarse)").matches), false, "emulation switched off again");
       await tab.ctx.close();
     });
     await t("N12: the Close laid where the burger was answers the tap; a Close that does nothing still fires", async () => {

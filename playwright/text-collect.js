@@ -156,7 +156,7 @@ export async function readPage(page, { route, cfg = {}, locale = null, defaultLo
   }
   const model = {
     route, locale: locale && locale !== defaultLocale ? locale : null, lang: locale || defaultLocale || null, auth: !!auth, role: auth ? role || "user" : null, title: copy.title, h1: copy.h1[0] || "",
-    lines, links: (copy.links || []).map(({ path, label, region }) => ({ path, label, region })),
+    lines, links: (copy.links || []).map(({ path, label, region, query }) => ({ path, label, region, ...(query ? { query } : {}) })), // 6.3.1: ?as= kept (CT21)
     controls: (extras?.controls || []).map((c) => ({ label: c.label, href: c.href })),
   };
   return { copy, record, model, det: { hard, soft, info } };
