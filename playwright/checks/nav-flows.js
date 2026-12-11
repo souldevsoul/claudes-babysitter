@@ -168,7 +168,15 @@ export const desktopHeaderItems = async (page) => ((await collectControls(page))
 // the toggle, or a close button in the panel / header, pressed once
 async function pressClose(page, m) {
     const t = page.locator(`[data-bs-menu-toggle="${m.toggle}"]`).first();
-    if (await t.isVisible().catch(() => false)) { await t.click({ timeout: 2000 }).catch(() => { }); return "the menu button"; }
+    /* 6.3.1 (QUOTEFIELD: the open menu puts its own "Close" button exactly where the burger was): a finger presses the
+       POINT where the menu button is, and whatever answers there — the toggle itself, or a close button laid over it —
+       is what closes the menu. Clicking the toggle element by name was refused (another element takes the click), the
+       menu stayed open and "pressing the menu button again does not close the menu" was reported. */
+    if (await t.isVisible().catch(() => false)) {
+        const box = await t.boundingBox().catch(() => null);
+        if (box) { await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2).catch(() => { }); return "the menu button"; }
+        await t.click({ timeout: 2000 }).catch(() => { }); return "the menu button";
+    }
     const x = page.locator('[data-bs-menu-panel] button[aria-label*="close" i], [data-bs-menu-panel] [role=button][aria-label*="close" i], header button[aria-expanded="true"], header button[aria-label*="close" i]').first();
     if (await x.isVisible().catch(() => false)) { await x.click({ timeout: 2000 }).catch(() => { }); return "the close button"; }
     return null;

@@ -206,6 +206,24 @@ window.__uiPainted = (el) => {
   let o = 1;
   for (let n = el; n && n.nodeType === 1; n = n.parentElement) o *= Number(getComputedStyle(n).opacity);
   return o > 0.02;
+};
+// 6.3.1: the HIT AREA of a control — its box grown by an absolutely placed ::before / ::after that extends it
+// (after:-inset-2, a 44px ::before behind a 36px button). 2.25 (tap targets on a phone) and 3.5 (the open mobile
+// menu) measure the same thing with this one function. → { l, t, r, b }
+window.__uiHitBox = (el, r = el.getBoundingClientRect()) => {
+  let box = { l: r.left, t: r.top, r: r.right, b: r.bottom };
+  const cs = getComputedStyle(el);
+  for (const p of ['::before', '::after']) {
+    const s = getComputedStyle(el, p);
+    if (!s.content || s.content === 'none' || s.content === 'normal' || s.position !== 'absolute' || s.display === 'none' || s.pointerEvents === 'none') continue;
+    if (!['relative', 'absolute', 'fixed', 'sticky'].includes(cs.position)) continue;
+    const w = parseFloat(s.width), h = parseFloat(s.height), L = parseFloat(s.left), T = parseFloat(s.top);
+    if (![w, h, L, T].every(Number.isFinite)) continue;
+    const ox = r.left + (parseFloat(cs.borderLeftWidth) || 0), oy = r.top + (parseFloat(cs.borderTopWidth) || 0);
+    const pw = w + (parseFloat(s.paddingLeft) || 0) + (parseFloat(s.paddingRight) || 0), ph = h + (parseFloat(s.paddingTop) || 0) + (parseFloat(s.paddingBottom) || 0);
+    box = { l: Math.min(box.l, ox + L), t: Math.min(box.t, oy + T), r: Math.max(box.r, ox + L + pw), b: Math.max(box.b, oy + T + ph) };
+  }
+  return box;
 };`;
 // once per page: the page engine opens a route many times on one page, and init scripts would pile up
 const INSTALLED = new WeakSet();
@@ -325,7 +343,9 @@ export const escapesBox = (page) => page.evaluate(() => {
             const q = a.getBoundingClientRect();
             const past = Math.round(Math.max(r.right - q.right, q.left - r.left, r.bottom - q.bottom, q.top - r.top));
             const clips = /(hidden|clip)/.test(cs.overflowX) || /(hidden|clip)/.test(cs.overflowY);
-            if (clips && past > 1) {
+            // 6.3.1 (QUOTEFIELD gallery panel, 2px): 2 px is sub-pixel layout rounding and anti-aliasing at the edge of a
+            // clipping box, not a cut a reader sees — the same tolerance as "sticks out of its card" below
+            if (clips && past > 2) {
                 // a carousel's viewport: its track runs a slide or more past it, and the slide outside it is not cut by mistake
                 if (a.scrollWidth - a.clientWidth >= r.width || a.scrollHeight - a.clientHeight >= r.height)
                     break;
@@ -411,6 +431,43 @@ export const illegibleText = (page, allowLightWeights = false, root = null) => p
         }
         return true;
     };
+    // 6.3.1: THE SIZE A READER SEES. 6.4 read the CSS font-size, so 12 px type inside a scaled SVG (QUOTEFIELD's 72 h
+    // dial: viewBox 570 wide drawn 330 px wide on a phone → its 11–12 px labels render at ~7 px) or under a
+    // transform: scale() passed. The rendered size is the CSS size × the scale of the element's transforms (the SVG's
+    // screen CTM; for HTML the product of every ancestor's 2D transform, `scale` and `zoom`). A running transform
+    // animation (a hover pop) is not a size; 0.5 px of rounding is allowed.
+    const detScale = (m) => Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+    const animating = (e) => { for (let p = e, i = 0; p && i < 6; p = p.parentElement, i++) if ((p.getAnimations ? p.getAnimations() : []).some((a) => a.playState === "running" && a.effect && a.effect.getKeyframes && a.effect.getKeyframes().some((k) => "transform" in k || "scale" in k))) return true; return false; };
+    const htmlScale = (e) => {
+        let k = 1;
+        for (let p = e; p && p !== document.documentElement; p = p.parentElement) {
+            const cs = getComputedStyle(p);
+            if (cs.transform && cs.transform !== "none") { try { k *= detScale(new DOMMatrixReadOnly(cs.transform)); } catch { } }
+            if (cs.scale && cs.scale !== "none") { const v = cs.scale.split(/\s+/).map(parseFloat); k *= Math.sqrt(Math.abs((v[0] || 1) * (v[1] ?? v[0] ?? 1))); }
+            const z = parseFloat(cs.zoom); if (z && z !== 1) k *= z;
+        }
+        return k;
+    };
+    const opacityOf = (e) => { let o = 1; for (let p = e; p && p.nodeType === 1; p = p.parentElement) o *= Number(getComputedStyle(p).opacity); return o; };
+    for (const t of Array.from(scope.querySelectorAll("svg text, svg tspan"))) {
+        if (t.querySelector("tspan") || !(t.textContent || "").trim() || t.closest('[aria-hidden="true"], defs, symbol, mask, clipPath, pattern'))
+            continue;
+        const cs = getComputedStyle(t);
+        if (cs.visibility === "hidden" || cs.display === "none" || opacityOf(t) < 0.01)
+            continue;
+        const r = t.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1 || r.right <= 0 || r.left >= vw)
+            continue;
+        const ctm = t.getScreenCTM && t.getScreenCTM();
+        const fs = parseFloat(cs.fontSize);
+        if (!ctm || !fs || animating(t))
+            continue;
+        const k = detScale(ctm), eff = fs * k;
+        if (eff < 11.5) {
+            const words = (t.textContent || "").trim().replace(/\s+/g, " ").slice(0, 40);
+            out.push({ what: `text ${+fs.toFixed(1)}px in an SVG drawn at ${eff.toFixed(1)}px (the SVG is scaled ${k.toFixed(2)}×), under the 12px minimum: "${words}" — size the labels for the drawn width, or draw them outside the scaled SVG [6.4]`, where: window.__uiDescribe(t), selector: window.__uiSelector(t), human: window.__uiHuman(t) });
+        }
+    }
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
         const el = n.parentElement;
         if (!el || seen.has(el) || !(n.textContent || "").trim())
@@ -446,6 +503,11 @@ export const illegibleText = (page, allowLightWeights = false, root = null) => p
         const bad = [];
         if (size < 12 && !decor)
             bad.push(`text ${size}px, under the 12px minimum${quoted}`);
+        else if (!decor) {
+            const k = htmlScale(el), eff = size * k;
+            if (eff < 11.5 && !animating(el))
+                bad.push(`text ${size}px drawn at ${eff.toFixed(1)}px (scaled ${k.toFixed(2)}× by a transform), under the 12px minimum${quoted}`);
+        }
         // 6.4: body/nav text — weight ≥400 below 16px, ≥300 from 16px; display type ≥24px free. Projects may opt out (allow.lightWeights).
         if (!decor && !allowLightWeights && size < 24 && (weight < 300 || (weight < 400 && size < 16)))
             bad.push(`weight ${weight} at ${size}px, under 400${quoted}`);
@@ -647,7 +709,10 @@ export const activeNav = (page) => page.evaluate(() => {
     catch {
         return false;
     } };
-    const all = Array.from(document.querySelectorAll("header a[href], nav a[href]")).filter((a) => !isLogo(a) && toHere(a));
+    // 6.3.1 (QUOTEFIELD: the footer's sitemap is a <nav aria-label="Footer">): the current item is lit in the HEADER's
+    // navigation and in the burger menu — a footer sitemap lists every page and marks none, by convention
+    const footerNav = (a) => !!a.closest("footer, [role=contentinfo]") || [...(function* () { for (let n = a.closest("nav"); n; n = n.parentElement && n.parentElement.closest("nav")) yield n; })()].some((n) => /foot|sitemap|legal/i.test(`${n.getAttribute("aria-label") || ""} ${n.className || ""}`));
+    const all = Array.from(document.querySelectorAll("header a[href], nav a[href]")).filter((a) => !isLogo(a) && toHere(a) && !footerNav(a));
     let match = all.filter((a) => window.__uiVisible(a));
     // on a narrow screen the nav sits in a closed menu: aria-current is an attribute, it is checked there all the same
     // (before, a hidden nav made this test skip as "no nav link points to this route")
@@ -1131,13 +1196,18 @@ export const inputVisibility = (page) => page.evaluate(() => {
         // a dropdown trigger in the header / nav / footer outside any form is a nav control (currency, language),
         // drawn like the links beside it — 1.9 is about form fields, it does not ask a nav pill for a field edge
         .filter((el) => !(el.matches("[role=combobox]:not(input)") && !el.closest("form") && el.closest("header, nav, footer, [role=navigation], [role=banner], [role=contentinfo]")))
+        // 6.3.1 (QUOTEFIELD's currency switch in the burger's foot): a <button> that opens a list is a button, not a text
+        // field — outside a form it is a control like the links beside it (1.9's field edge is for fields)
+        .filter((el) => !(el.tagName === "BUTTON" && !el.closest("form")))
         .map((el) => {
         const cs = getComputedStyle(el);
         const bg = surface(el);
         const fill = mix(W.__uiRGBA(cs.backgroundColor), bg);
         const bw = parseFloat(cs.borderBottomWidth);
         const border = mix(W.__uiRGBA(cs.borderBottomColor), fill);
-        const borderOk = bw > 0 && ratio(border, bg) >= 3;
+        // 6.3.1: a ring drawn with box-shadow (Tailwind ring-1: 0 0 0 1px colour) is an edge like a border
+        const ringOk = (cs.boxShadow || "").split(/,(?![^(]*\))/).some((part) => { const c = part.match(/rgba?\([^)]+\)|#[0-9a-f]{3,8}/i); const n = part.replace(c ? c[0] : "", "").match(/-?[\d.]+px/g)?.map(parseFloat) || []; return c && n.length >= 4 && n[3] >= 1 && Math.abs(n[0]) < 1 && Math.abs(n[1]) < 1 && ratio(mix(W.__uiRGBA(c[0]), fill), bg) >= 3; });
+        const borderOk = (bw > 0 && ratio(border, bg) >= 3) || ringOk;
         const fillOk = ratio(fill, bg) >= 1.25;
         if (borderOk || fillOk) return null;
         // the edge is often drawn by a wrapper (div.border-4 around a bare input, an icon + input "field" box with
@@ -1203,6 +1273,19 @@ export async function hoverContrastDetailed(page, max = 12) {
         await h.hover({ timeout: 1500 }).catch(() => { });
         await page.waitForTimeout(100);
         await settle(page, 1000); // let colour transitions finish (some run 500 ms)
+        /* 6.3.1 (QUOTEFIELD gallery: hovering a panel opens it and its caption fades in, driven by script — not a CSS
+           transition settle() sees): the label is judged once it has finished appearing. Measured mid-fade it read
+           1.8:1 at 390 and 1440 and went to "check by eye" at 768 — three treatments of one label over one picture.
+           One treatment at every width: wait until the label's painted opacity rests (≤ 2 s), then the colours, then
+           the pixels. */
+        await h.evaluate(async (el) => {
+            let t = el;
+            const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let n = w.nextNode(); n; n = w.nextNode()) if ((n.textContent || "").trim()) { t = n.parentElement; break; }
+            const op = () => { let o = 1; for (let e = t; e && e.nodeType === 1; e = e.parentElement) o *= Number(getComputedStyle(e).opacity); return Math.round(o * 100); };
+            let last = op(), still = 0;
+            for (const end = performance.now() + 2000; performance.now() < end && still < 3;) { await new Promise((r) => setTimeout(r, 100)); const o = op(); still = o === last ? still + 1 : 0; last = o; }
+        }).catch(() => { });
         const r = await h.evaluate((el) => {
             const W = window;
             let t = el;
@@ -1869,7 +1952,11 @@ export async function checkedState(page) {
         const at = { where: info.where + many, selector: info.selector, human: info.human };
         if (px.changed <= 2)
             out.push({ what: `checking it changes nothing visible — checked and unchecked look the same [1.18]`, ...at });
-        else if (prep.own ? px.inner <= 2 : styles.border && !styles.other)
+        // 6.3.1 (QUOTEFIELD credit packs: a whole card is the radio, checked = a lit border and an accent bar on its edge):
+        // "the box stays empty" is a test for a TICK BOX — a small square or circle that a tick, dot or fill goes in. A
+        // card-sized option (over 48px either way) shows its state across its whole face; only "nothing changes" above
+        // applies to it.
+        else if (prep.width - 4 <= 48 && prep.height - 4 <= 48 && (prep.own ? px.inner <= 2 : styles.border && !styles.other))
             out.push({ what: `checked state only changes the border colour — the box stays empty (no fill, tick or dot) [1.18]`, ...at });
     }
     await recover(page);
@@ -1967,7 +2054,10 @@ export const collectSignatures = (page, route) => page.evaluate((route) => {
             continue;
         // filled vs clear is a look; which colour fills it is not (per-item tints are content, not a card variant)
         const fill = W.__uiRGBA(cs.backgroundColor)[3] > 0.05 || /gradient/.test(cs.backgroundImage) ? "filled" : "clear";
-        const skin = `r${Math.round(parseFloat(cs.borderTopLeftRadius))} ${fill} b${cs.borderTopWidth} ${shadow ? "shadow" : "flat"} p${cs.paddingTop}`;
+        // 6.3.1 (QUOTEFIELD: 5 "variants" that were one card with p-6 and p-10): padding is the room a card gives its
+        // content, not its look — two cards that differ only in padding read as one card. The look is corners, fill,
+        // edge and shadow.
+        const skin = `r${Math.round(parseFloat(cs.borderTopLeftRadius))} ${fill} b${cs.borderTopWidth} ${shadow ? "shadow" : "flat"}`;
         sigs.push({ kind: "card", skin, radius: Math.round(parseFloat(cs.borderTopLeftRadius)), height: 0, font: "", size: 0, weight: 0, route, where: W.__uiDescribe(el), selector: W.__uiSelector(el), human: W.__uiHuman(el) });
     }
     return sigs;
@@ -2916,8 +3006,11 @@ const menuGeometry = (headerBottom) => {
     const scrollers = new Map();
     for (const e of items) {
         let r = e.getBoundingClientRect();
-        if (r.height < 43.5 || r.width < 43.5)
-            soft.push({ what: `open mobile menu: "${name(e)}" is a ${Math.round(r.width)}×${Math.round(r.height)}px tap target — under 44×44 px on a touch screen [3.5, WCAG 2.5.5]`, ...at(e) });
+        // 6.3.1 (QUOTEFIELD "Close menu": an 84×36 button with a 44px ::before hit area): the target is the hit area,
+        // measured as 2.25 measures it (window.__uiHitBox); and "a touch screen" is said only where the pointer is coarse
+        const hb = W.__uiHitBox(e, r), hw = hb.r - hb.l, hh = hb.b - hb.t;
+        if (hh < 43.5 || hw < 43.5)
+            soft.push({ what: `open mobile menu: "${name(e)}" is a ${Math.round(hw)}×${Math.round(hh)}px tap target — under 44×44 px ${matchMedia("(pointer: coarse)").matches ? "on a touch screen" : "for a finger (this width is a tablet's; the run does not emulate touch here)"} [3.5, WCAG 2.5.5]`, ...at(e) });
         if (r.bottom > innerHeight || r.top < 0) {
             // every ancestor that can be scrolled by script — overflow hidden too: scrollIntoView scrolls it, a finger
             // cannot (5.2.0: the item is reachable only through an ancestor that really scrolls)
@@ -3120,7 +3213,18 @@ export async function mobileMenu(page, allowLightWeights = false) {
         for (const o of txt.hard)
             hard.push({ ...o, what: `open mobile menu: ${o.what} [6.4]` });
         eye = txt.eye;
-        const geo = await page.evaluate(menuGeometry, m.headerBottom);
+        // 6.3.1: a burger width that is a tablet's (< 1024) is measured as a finger meets it: touch emulated for the tap
+        // sizes, so (pointer: coarse) hit areas count (QUOTEFIELD's .qf-hit::before is 44 px only on touch screens;
+        // at 768 the run did not emulate touch and its Close menu was 84×36)
+        let cdp = null;
+        const vw = page.viewportSize()?.width || 0;
+        if (vw < 1024 && !(await page.evaluate(() => matchMedia("(pointer: coarse)").matches).catch(() => true))) {
+            cdp = await page.context().newCDPSession(page).catch(() => null);
+            if (cdp) await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }).catch(() => { cdp = null; });
+        }
+        let geo;
+        try { geo = await page.evaluate(menuGeometry, m.headerBottom); }
+        finally { if (cdp) { await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false }).catch(() => { }); await cdp.detach().catch(() => { }); } }
         hard.push(...geo.hard);
         soft.push(...geo.soft);
         const hx = await horizontalOverflow(page);
@@ -3694,3 +3798,50 @@ export async function translationSurvives(page, max = 10) {
 export { ixProbe, settle, uncover };
 // shared with playwright/checks/layout.js: the mobile-menu opener
 export { openMobileMenu, closeMobileMenu };
+/**
+ * 6.3.1: the cookie card closed with the product's OWN control, choosing the most privacy-preserving option it offers —
+ * "Reject all" / "Only necessary" / "Decline" first, then a close (×), then a plain "OK" / "Got it" only on a notice
+ * that offers no "accept" at all. "Accept all" (or any accept / allow / agree) is never pressed. Used once per page
+ * context before the checks that act on the page (the cookie checks themselves run before it, with the card shown):
+ * QUOTEFIELD's card sat over the bottom of every phone page, and the interactive checks waited out clicks it intercepted.
+ * → null (no card) | { label, kind: "reject"|"close"|"ok"|null, closed }
+ */
+export async function dismissCookieCard(page) {
+    const hit = await page.evaluate(() => {
+        const COOKIE = /cookie|consent|gdpr|privacy choices|çerez|куки/i;
+        const ACCEPT = /\b(accept|allow|agree|enable|consent to all|yes,? i agree)\b|принять|kabul/i;
+        const REJECT = /\b(reject|decline|refuse|deny|disagree)\b|only (strictly )?(necessary|essential|required)|(necessary|essential|required)( cookies)? only|use (only )?(necessary|essential)|continue without|no,? thanks|отклонить|reddet/i;
+        const OK = /^\s*(ok|okay|got it|understood|i understand|close|dismiss|×|✕|x)\s*$/i;
+        const painted = (e) => (window.__uiPainted ? window.__uiPainted(e) : !!e.getClientRects().length);
+        const cards = Array.from(document.querySelectorAll("body *")).filter((e) => {
+            const cs = getComputedStyle(e);
+            if (!/fixed|sticky/.test(cs.position) && !e.matches('[role=dialog], [role=alertdialog], [role=region], dialog[open], aside')) return false;
+            if (!painted(e)) return false;
+            const r = e.getBoundingClientRect();
+            if (r.width < 100 || r.height < 40) return false;
+            const txt = [e.getAttribute("aria-label") || "", e.id, typeof e.className === "string" ? e.className : "", (e.innerText || "").slice(0, 500)].join(" ");
+            return COOKIE.test(txt) && e.querySelector("button, [role=button], a[href]");
+        });
+        // the innermost card (a wrapper and its panel both match)
+        const card = cards.find((e) => !cards.some((o) => o !== e && e.contains(o))) || null;
+        if (!card) return null;
+        document.querySelectorAll("[data-bs-consent]").forEach((e) => e.removeAttribute("data-bs-consent"));
+        const ctrls = Array.from(card.querySelectorAll("button, [role=button]")).filter(painted);
+        const name = (b) => (b.getAttribute("aria-label") || b.innerText || b.textContent || "").replace(/\s+/g, " ").trim();
+        const offersAccept = ctrls.some((b) => ACCEPT.test(name(b)));
+        const pick = ctrls.find((b) => REJECT.test(name(b)) && !ACCEPT.test(name(b).replace(REJECT, "")))
+            || ctrls.find((b) => /^(close|dismiss|×|✕|x)$/i.test(name(b).trim()) || /\b(close|dismiss)\b/i.test(b.getAttribute("aria-label") || ""))
+            || (!offersAccept ? ctrls.find((b) => OK.test(name(b))) : null);
+        if (!pick) return { label: null, kind: null, where: window.__uiDescribe ? window.__uiDescribe(card) : card.tagName };
+        pick.setAttribute("data-bs-consent", "");
+        const n = name(pick);
+        return { label: n.slice(0, 60), kind: REJECT.test(n) ? "reject" : OK.test(n) && !/close|dismiss|×|✕/i.test(n) ? "ok" : "close", where: window.__uiDescribe ? window.__uiDescribe(card) : card.tagName };
+    }).catch(() => null);
+    if (!hit) return null;
+    if (!hit.kind) return { ...hit, closed: false };
+    await page.locator("[data-bs-consent]").first().click({ timeout: 3000 }).catch(() => { });
+    await page.waitForTimeout(300);
+    const closed = await page.evaluate(() => { const b = document.querySelector("[data-bs-consent]"); return !b || !b.isConnected || !b.getClientRects().length; }).catch(() => false);
+    await page.evaluate(() => document.querySelectorAll("[data-bs-consent]").forEach((e) => e.removeAttribute("data-bs-consent"))).catch(() => { });
+    return { ...hit, closed };
+}

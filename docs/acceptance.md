@@ -219,3 +219,10 @@ route at **every phone width** (< 768 px), signed in and out.
 
 **Not checked:** whether two different labels are really the same page for the business (an allow-list entry says so);
 whether a list page shows every item the user made (it needs data); the burger on a touch swipe (a wheel stands in for it).
+
+## 6.3.1 — from the QUOTEFIELD production trial
+
+| ID | Check | Cards |
+|---|---|---|
+| CO1 | company details are real: no placeholder company name ("New Company 1", "Your Company"), address ("New Address 1", "123 Main St"), company / registration number (all zeros, one repeated digit, a run), "Lorem ipsum" or TBD / TBC in the footer, the contact page or the legal pages. A placeholder is one by its shape: the same strings in `acceptance.company` or `content.legalIdentity` do not make them real (`babysitter doctor` warns about a placeholder company in the config) | QUOTEFIELD trial, Dec 2026 |
+| 6.4 | (extended) the rendered text size: CSS size × the scale of the element's transforms — an SVG's screen CTM (a dial whose 12 px labels draw at 7 px on a phone), `transform: scale()`, `scale`, `zoom` — must be ≥ 12 px (0.5 px rounding; running transform animations are not sizes) | QUOTEFIELD trial, Dec 2026 |

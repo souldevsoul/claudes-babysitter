@@ -27,7 +27,10 @@ export const collectRoleLooks = (page, route = "") => page.evaluate((route) => {
     if (max >= 2 && min < 1) return null; // attached (a segment of a group, a tab on a panel): the frame is the shape
     return { radius: Math.round(max), family: max < 1 ? "square" : max >= half - 1 ? "pill" : "rounded" };
   };
-  const upper = (el, cs) => { const t = (el.innerText || "").trim(); return cs.textTransform === "uppercase" || (t.replace(/[^\p{L}]/gu, "").length >= 3 && t === t.toUpperCase() && t !== t.toLowerCase()); };
+  /* 6.3.1 (QUOTEFIELD /support: an outlined "FAQ" button read as "UPPER CASE" against the site's normal case): case is
+     a STYLE when text-transform sets it. Typed capitals are content — an acronym (FAQ, PDF, API: one word of up to 4
+     letters) is written that way in any style. Typed capitals that are words ("SEND NOW", "CONTINUE") still count. */
+  const upper = (el, cs) => { const t = (el.innerText || "").trim(); if (cs.textTransform === "uppercase") return true; const words = t.split(/\s+/).map((w) => w.replace(/[^\p{L}]/gu, "")).filter(Boolean); return t.replace(/[^\p{L}]/gu, "").length >= 3 && t === t.toUpperCase() && t !== t.toLowerCase() && !(words.length === 1 && words[0].length <= 4); };
   const seen = new Set();
   const push = (el, role, extra = {}) => {
     if (seen.has(el)) return;

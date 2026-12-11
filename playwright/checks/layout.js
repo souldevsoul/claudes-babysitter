@@ -551,17 +551,38 @@ export async function alignment(page, { figureAlign = "right" } = {}) {
       for (const e of kids) {
         if (e.closest("svg") && e.tagName !== "svg") continue;
         const media = /^(IMG|SVG|VIDEO|CANVAS|INPUT|SELECT|TEXTAREA|BUTTON)$/i.test(e.tagName) || e.matches("[role=button]");
+        /* 6.3.1 (QUOTEFIELD sign-up consent box): a control that is only a HIT AREA — an unpainted 40×40 button pulled
+           back with negative margins around a 20px painted box — is not what the eye lines up; its painted box (and
+           its label) is. An unpainted button / role=button / checkbox that holds a painted or media part contributes
+           those parts (walked below), not its own box. */
+        const hitOnly = media && /^(BUTTON)$/i.test(e.tagName) || e.matches("[role=button], [role=checkbox], [role=radio], [role=switch]");
+        if (hitOnly && !painted(e) && Array.from(e.querySelectorAll("*")).some((k) => painted(k) || /^(IMG|SVG|svg)$/.test(k.tagName))) continue;
         if ((media || painted(e)) && W.__uiPainted(e) && flowAll(e, el)) add(e.getBoundingClientRect());
       }
       if (painted(el)) add(el.getBoundingClientRect());
       return l === Infinity ? null : { l, r, t, b, firstTop, firstSize };
     };
+    /* 6.3.1 (QUOTEFIELD: a quote "paper" tilted by -1deg, brief lines entering with rotate + scale): a rotated, skewed
+       or scaled element's box is the bounding box of a tilted shape — its left edge is not an edge the eye sees, and a
+       2–6 px "near miss" against its straight siblings is the tilt. A translate-only offset is still measured. So is
+       an element mid-animation of its transform: skipped until it rests. */
+    const bent = (x) => {
+      const t = getComputedStyle(x).transform;
+      if (t && t !== "none") { const m = t.match(/matrix\(([^)]+)\)/); if (!m || /matrix3d/.test(t)) return true; const [a, b, c, d] = m[1].split(",").map(Number); if (Math.abs(b) > 0.001 || Math.abs(c) > 0.001 || Math.abs(a - 1) > 0.001 || Math.abs(d - 1) > 0.001) return true; }
+      const cs = getComputedStyle(x);
+      if ((cs.rotate && cs.rotate !== "none") || (cs.scale && cs.scale !== "none" && cs.scale !== "1")) return true;
+      return typeof x.getAnimations === "function" && x.getAnimations().some((an) => an.playState === "running" && /transform|rotate|scale|translate/.test(String(an.effect?.getKeyframes?.().map((k) => Object.keys(k).join()).join()) || ""));
+    };
     // nothing between `e` and `root` is taken out of the flow (a decorative absolute badge is not the column's edge)
-    const flowAll = (e, root) => { for (let x = e; x && x !== root; x = x.parentElement) if (!flow(x)) return false; return true; };
+    const flowAll = (e, root) => { for (let x = e; x && x !== root; x = x.parentElement) if (!flow(x) || bent(x)) return false; return true; };
     const skip = (e) => !!e.closest("header, [role=banner], nav, [role=dialog], dialog, [role=menu], [role=listbox], table, [role=table], [role=grid], svg") || W.__uiOverlay(e);
     const seen = new Set();
     const parents = Array.from(document.body.querySelectorAll("*")).filter((p) => p.children.length >= 2 && p.getBoundingClientRect().width >= 200 && W.__uiVisible(p) && !skip(p));
+    // 6.3.1: a stack inside a tilted / scaled ancestor (QUOTEFIELD's quote paper, the brief document) is measured in a
+    // slanted frame: every line's left edge moves with its height, so siblings drift by tan(angle) × the gap
+    const bentUp = (e) => { for (let x = e; x && x !== document.body; x = x.parentElement) if (bent(x)) return true; return false; };
     for (const p of parents) {
+      if (bentUp(p)) continue;
       const pr = p.getBoundingClientRect(), pcs = getComputedStyle(p);
       const kids = Array.from(p.children).filter((c) => W.__uiVisible(c) && flow(c) && c.getBoundingClientRect().width >= 40 && c.getBoundingClientRect().height >= 12 && !/^(BR|HR|SCRIPT|STYLE)$/.test(c.tagName));
       if (kids.length < 2) continue;
@@ -573,6 +594,7 @@ export async function alignment(page, { figureAlign = "right" } = {}) {
         const items = [];
         for (const c of kids) {
           if (/^(LABEL|INPUT|SELECT|TEXTAREA)$/.test(c.tagName)) continue; // fields and labels: the form check below
+          if (bent(c) || [...c.querySelectorAll("*")].slice(0, 200).some((k) => bent(k) && k.getBoundingClientRect().width >= c.getBoundingClientRect().width * 0.6)) continue; // 6.3.1: tilted / scaled — see bent()
           if (/center|right|end/.test(getComputedStyle(c).textAlign) && !painted(c)) continue;
           // a table's edge is its box (cell padding is part of its design, not a stray offset)
           const k = c.tagName === "TABLE" ? (() => { const b = c.getBoundingClientRect(); return { l: b.left, r: b.right }; })() : ink(c); if (!k) continue;
@@ -1210,6 +1232,9 @@ export async function hoverFeedback(page, max = 40) {
       if (!W.__uiVisible(e) || disabled(e) || seen.has(e)) continue;
       // a selected chip / pressed toggle / active tab keeps its selected look under the pointer by design
       if (e.matches("[aria-pressed=true], [aria-selected=true], [aria-checked=true], [data-state=active], [data-state=on], [data-state=checked], [data-active=true]")) continue;
+      // 6.3.1 (QUOTEFIELD gallery: the open panel, class agl-panel--active): an OPEN or ACTIVE control already shows its
+      // state — an expanded disclosure, an open panel, an item whose class says active / selected / current / open
+      if (e.matches("[aria-expanded=true], [data-state=open], [open]") || /(^|\s|-|_)(active|selected|current|is-active|open|expanded)(\s|$)/i.test(typeof e.className === "string" ? e.className : "")) continue;
       // the one filled pill in a row of look-alike toggles ("en | az | kk", praxis) is the selected one, even unmarked
       let sibs = e.parentElement ? Array.from(e.parentElement.children).filter((x) => x !== e && x.tagName === e.tagName && W.__uiVisible(x)) : [];
       let most = 6;

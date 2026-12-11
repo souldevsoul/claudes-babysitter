@@ -165,7 +165,7 @@ test.describe("site-wide consistency", () => {
         check("input height", c.variety(sigs, "input", "height", (s) => s.height > 0), lim.inputHeights);
         check("input corner radius", c.variety(sigs, "input", "radius", (s) => s.radius !== null), lim.inputRadii); // underline-only fields have no corners
         check("card corner radius", c.variety(sigs, "card", "radius"), lim.cardRadii);
-        check("card style (radius + fill + border + shadow + padding)", c.variety(sigs, "card", "skin"), lim.cardStyles);
+        check("card style (radius + fill + border + shadow)", c.variety(sigs, "card", "skin"), lim.cardStyles);
         // 3.5 — the open mobile menu speaks the site's language: its buttons vs the CTA set above, its corners vs the cards
         if (/mobile/.test(info.project.name)) {
             const home = ROUTES.find((x) => !x.auth && x.path === "/") || ROUTES.find((x) => !x.auth) || ROUTES[0];

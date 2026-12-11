@@ -8,7 +8,13 @@ const describe = `(el) => (window.__uiDescribe ? window.__uiDescribe(el) : (el.t
 export const menuItems = (page) => page.evaluate((describeSrc) => {
   const describe = eval(describeSrc);
   const visible = (el) => { const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
-  const kindOf = (c) => c.closest("footer, [role=contentinfo]") ? "footer" : c.closest("[role=menu]") ? "account" : c.closest("aside, [data-sidebar], [class*=sidebar i]") ? "sidebar" : c.closest("dialog, [role=dialog], [data-state=open][class*=sheet i], [class*=drawer i]") ? "burger" : c.closest("header, nav, [role=navigation], [role=banner]") ? "header" : null;
+  /* 6.3.1 (QUOTEFIELD: the cookie notice is a role="dialog" with a "Cookie policy" link — R2 asked it to light the
+     item on /cookie-policy): a dialog is the BURGER only when it is a menu — it holds a <nav> or a list of links, or
+     names itself a menu / navigation. A consent notice, a confirmation or a form in a dialog is not a menu, and a
+     footer-like block inside the burger (its legal small print) is not one of the burger's items either. */
+  const dialogMenu = (d) => !!d && !/cookie|consent|privacy choices/i.test(`${d.getAttribute("aria-label") || ""} ${d.className || ""} ${(d.querySelector("h1, h2, h3, p") || {}).textContent || ""}`) && (!!d.querySelector("nav, [role=navigation]") || /menu|nav/i.test(`${d.getAttribute("aria-label") || ""} ${d.id || ""} ${d.className || ""}`) || d.querySelectorAll("ul a[href], ol a[href]").length >= 3);
+  const burgerOf = (c) => { const d = c.closest("dialog, [role=dialog], [data-state=open][class*=sheet i], [class*=drawer i]"); return d && dialogMenu(d) ? d : null; };
+  const kindOf = (c) => c.closest("footer, [role=contentinfo]") ? "footer" : c.closest("[role=menu]") ? "account" : c.closest("aside, [data-sidebar], [class*=sidebar i]") ? "sidebar" : burgerOf(c) ? "burger" : c.closest("dialog, [role=dialog]") ? null : c.closest("header, nav, [role=navigation], [role=banner]") ? (c.closest("nav") && /foot|sitemap|legal/i.test(`${c.closest("nav").getAttribute("aria-label") || ""}`) ? "footer" : "header") : null;
   const lit = (a) => {
     const ac = a.getAttribute("aria-current");
     if (ac && ac !== "false") return true;
@@ -54,7 +60,7 @@ export async function scrollSettled(page, { quiet = 150, max = 2000 } = {}) {
  * navigations, not 2N. Measured after scrolling has settled (a smooth scroll read mid-way was a false alarm).
  * Returns the navigations, and `capped` / `others` entries for what was left out.
  */
-export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 3, maxLinks = 8, take = null } = {}) {
+export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 3, maxLinks = 8, take = null, deadline = 0 } = {}) {
   const out = [];
   const base = page.url();
   const header = () => page.evaluate(() => { const h = document.querySelector("header"); if (!h) return 0; const cs = getComputedStyle(h); return /sticky|fixed/.test(cs.position) ? h.getBoundingClientRect().bottom : 0; });
@@ -78,7 +84,10 @@ export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 
   if (take && mine.length < links.length) out.push({ others: links.length - mine.length });
   if (mine.length > maxLinks) out.push({ capped: mine.slice(maxLinks).map((l) => l.href) });
   let at = base;
+  const late = [];
   for (const link of mine.slice(0, maxLinks)) {
+    // 6.3.1: a time budget (invariants.r1Budget): what it cuts is listed, as the link cap's are
+    if (deadline && Date.now() > deadline) { late.push(link.href); continue; }
     try {
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       await scrollSettled(page, { quiet: 100, max: 1000 });
@@ -93,7 +102,14 @@ export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 
         if (!(await a.isVisible().catch(() => false))) continue;
       }
       const from = new URL(at).pathname;
-      await Promise.all([page.waitForURL((u) => u.pathname !== new URL(at).pathname, { timeout: 8000 }).catch(() => { }), a.click({ timeout: 3000 })]);
+      /* 6.3.1 (QUOTEFIELD /signin: "header link / → /pricing opened the page scrolled 9012 px down"): the scroll is read
+         on the NEW page only — after the URL has become the link's own path. A client navigation that had not landed
+         within the wait left the old page, scrolled to its bottom before the click, to be measured as the new one. A
+         link that never lands is noted (unreached), not measured. */
+      const want = (link.href.split("?")[0].replace(/\/+$/, "") || "/");
+      const landed = (u) => (u.pathname.replace(/\/+$/, "") || "/") === want;
+      const ok = await Promise.all([page.waitForURL(landed, { timeout: 8000 }).then(() => true).catch(() => false), a.click({ timeout: 3000 })]).then(([x]) => x).catch(() => false);
+      if (!ok || !landed(new URL(page.url()))) { at = page.url(); out.push({ kind: "header", from, to: link.href, unreached: new URL(page.url()).pathname, where: `header link "${link.text}"` }); continue; }
       await page.waitForLoadState("domcontentloaded").catch(() => { });
       await scrollSettled(page);
       at = page.url();
@@ -132,6 +148,7 @@ export async function scrollAfterNav(page, route, { phone = false, maxAnchors = 
     } catch (e) { out.push({ error: String(e) }); }
     await page.goto(base, { waitUntil: "domcontentloaded" }).catch(() => { });
   }
+  if (late.length) out.push({ capped: late, budget: true });
   return out;
 }
 
@@ -260,9 +277,29 @@ export const gaps = (page) => page.evaluate(() => {
   const first = blocks[0]?.getBoundingClientRect(), second = blocks[1]?.getBoundingClientRect();
   // the first text inside the first block: padding counts as gap to the reader
   const firstText = (() => { if (!blocks[0]) return null; const w = document.createTreeWalker(blocks[0], NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.textContent.trim() ? 1 : 3 }); const n = w.nextNode(); if (!n) return null; const r = document.createRange(); r.selectNodeContents(n); const b = r.getBoundingClientRect(); return b.height ? doc(b) : null; })();
+  /* 6.3.1 (QUOTEFIELD /faq 128 vs /privacy 144 vs /work-with-us 208, one section padding on every page): the header →
+     content gap is the template's SPACING — the first block's top plus its padding (the first padded box down its
+     first-child path). The first glyph sits wherever the block's own content puts it (an eyebrow's line height, a
+     badge above the heading), which is that block's design, not the frame's gap. No padded box: the first text. */
+  const padTop = (() => {
+    let e = blocks[0];
+    for (let i = 0; e && i < 6; i++) {
+      const cs = getComputedStyle(e), pt = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.borderTopWidth) || 0);
+      if (pt >= 4) return doc(e.getBoundingClientRect()) + pt;
+      e = [...e.children].find((k) => k.getBoundingClientRect().height > 8 && !/absolute|fixed/.test(getComputedStyle(k).position));
+    }
+    return null;
+  })();
+  // the first block's own structure four levels deep: pages whose first block is built differently (a legal head, an
+  // FAQ head, a hero) are not one template's pages even inside one frame
+  const COLOR = /^(?:[\w[\]&>*:-]+:)?-?(bg|text|border|from|to|via|fill|stroke|shadow|ring|decoration|placeholder|caret|accent|outline|divide)-/;
+  const cls = (e) => (e.getAttribute("class") || "").split(/\s+/).filter((c) => c && !COLOR.test(c) && !/(active|current|selected|open|animate|motion|transition|duration|delay|ease)/i.test(c)).sort().join(".");
+  const vis = (e) => e.getBoundingClientRect().height > 8 && getComputedStyle(e).display !== "none";
+  const sig = (e, d) => (d <= 0 ? e.tagName : `${e.tagName}.${cls(e)}[${[...e.children].filter(vis).map((c) => sig(c, d - 1)).join(",")}]`);
   return {
-    headerGap: hb != null && firstText != null ? firstText - hb : null,
+    headerGap: hb != null && (padTop ?? firstText) != null ? (padTop ?? firstText) - hb : null,
     heroGap: first && second ? doc(second) - (doc(first) + first.height) : null,
+    firstKey: blocks[0] ? sig(blocks[0], 4) : null,
   };
 }).then(async (g) => ({ ...g, frame: await page.evaluate(FRAME).catch(() => null) }));
 

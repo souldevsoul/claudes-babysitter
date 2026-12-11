@@ -56,7 +56,12 @@ export const collectCopy = (page) => page.evaluate(() => {
       const sameLine = Math.abs(box.top - prev.top) <= Math.max(2, box.height * 0.3);
       const gap = box.left - prev.right;
       const fs = parseFloat(getComputedStyle(p).fontSize) || 16;
-      if (sameLine && gap >= fs * 0.2) r.parts.push(" ");
+      /* 6.3.1 (QUOTEFIELD: "…the stairs at the house</mark>." read as "house ." and reported by CT8): the gap at an
+         element boundary is the boundary's own padding (a highlighted word's pill), not a word space, when the text
+         after it is closing punctuation — or the text before it opening punctuation. No space is added there; a space
+         typed in the copy (one text node) is still read as typed. */
+      const closes = /^[.,;:!?)\]}»”’%…]/.test(n.nodeValue), opens = /[(\[{«“‘]$/.test(r.parts[r.parts.length - 1] || "");
+      if (sameLine && gap >= fs * 0.2 && !closes && !opens) r.parts.push(" ");
     }
     r.lastBox = box;
     r.parts.push(n.nodeValue);
@@ -187,7 +192,10 @@ export const collectCopy = (page) => page.evaluate(() => {
     const inline = !!par && !par.matches("nav, li, header, footer, [role=navigation], [role=menu]") && (par.innerText || "").replace(/\s+/g, " ").trim().length > (a.innerText || "").trim().length + 12 && getComputedStyle(a).display === "inline";
     const region = a.closest("footer, [role=contentinfo]") ? "footer" : a.closest("nav, header, [role=navigation], [role=menu]") ? "nav" : inline ? "inline" : "body";
     const kind = /\b(btn|button)\b/i.test(a.className || "") || a.getAttribute("role") === "button" ? "button" : "link";
-    links.push({ i: els.push(a) - 1, path: u.pathname.replace(/\/$/, "") || "/", label, region, kind });
+    // 6.3.1 (QUOTEFIELD "List your business" → /signup?as=pro beside "Get quotes" → /signup): an audience / role
+    // parameter names another door to one page — kept in the destination, so two doors are not "one page, two names"
+    const door = [...u.searchParams].filter(([k]) => /^(as|role|type|audience|for|account|kind)$/i.test(k)).map(([k, v]) => `${k}=${v}`).join("&");
+    links.push({ i: els.push(a) - 1, path: u.pathname.replace(/\/$/, "") || "/", label, region, kind, ...(door ? { query: `?${door}` } : {}) });
   }
   // 5.5.0 (Praxis 992bgb): does the page itself (not its footer) show payment marks?
   const marks = Array.from(document.querySelectorAll("img, svg, [role=img], [aria-label], [title]")).some((x) => !x.closest("footer, [role=contentinfo]") && window.__uiVisible(x) && /visa|master ?card|maestro|amex|american express/i.test([x.getAttribute("alt"), x.getAttribute("aria-label"), x.getAttribute("title"), x.getAttribute("src"), x.querySelector?.("title")?.textContent].join(" ")));

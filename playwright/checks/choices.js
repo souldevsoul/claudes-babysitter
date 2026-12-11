@@ -81,7 +81,11 @@ export const sectionIntros = (page) => page.evaluate(() => {
     if (!p) continue;
     const hr = h.getBoundingClientRect(), pr = p.getBoundingClientRect();
     if (pr.top - hr.bottom > 120) continue; // not the intro: something else sits between
-    out.push({ place: pr.left >= hr.right - 2 && pr.top < hr.bottom ? "beside" : "below", where: D(s) });
+    // 6.3.1: the component the heading and its intro belong to (their nearest common box, by tag and classes) — S5
+    // compares sections of one component (QUOTEFIELD: a section head and an FAQ head are two components)
+    let lca = h.parentElement; while (lca && !lca.contains(p)) lca = lca.parentElement;
+    const comp = lca ? `${lca.tagName}.${(lca.getAttribute("class") || "").split(/\s+/).filter(Boolean).sort().join(".")}` : "";
+    out.push({ place: pr.left >= hr.right - 2 && pr.top < hr.bottom ? "beside" : "below", where: D(s), comp });
   }
   return out.slice(0, 20);
 });

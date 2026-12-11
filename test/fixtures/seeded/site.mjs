@@ -2,6 +2,7 @@
 // one defect. Plain HTML on a local port — no product, no network.
 import { createServer } from "node:http";
 import { deflateSync } from "node:zlib";
+import { QF_PAGES } from "./qf-pages.mjs";
 
 // a grey PNG of any size (/img/<w>x<h>.png) for the 6.10 pages
 const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -78,6 +79,8 @@ Object.assign(PAGES, {
   "/r14-wide-a": page(`<section><div style="display:grid;grid-template-columns:1fr 1fr;gap:48px"><div><h1>Welcome back</h1><p>Lede</p><div style="height:200px"></div><form><input type="email"><input type="password"><button>Sign in</button></form></div><div style="height:600px;background:#eee"></div></div></section>`),
   "/r14-wide-b": page(`<section><div style="display:grid;grid-template-columns:1fr 1fr;gap:48px"><div style="height:600px;background:#eee"><h1>Join</h1></div><div><form><input type="email"><input type="password"><button>Create</button></form></div></div></section>`),
 });
+// 6.3.1: the QUOTEFIELD trial's false alarms and their true positives (qf-pages.mjs)
+Object.assign(PAGES, QF_PAGES);
 export function start(port = 0) {
   const server = createServer((req, res) => {
     const im = req.url.match(/^\/img\/(\d+)x(\d+)\.png/);

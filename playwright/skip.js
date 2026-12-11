@@ -11,6 +11,8 @@
 // decision on the running test without skipping it: noteDecision() / an in-page `window.__bsNA` read by decided().
 import { test as base } from "@playwright/test";
 import { because, parseSkip } from "../lib/skip-kinds.js";
+import { TARGET } from "./project.js";
+import { signInRefused } from "../lib/target.js";
 
 export { because, parseSkip };
 export const KINDS = ["scope", "config", "setup", "decision"];
@@ -18,6 +20,15 @@ export const scope = (rule, reason) => because("scope", rule, reason);
 export const config = (rule, reason) => because("config", rule, reason);
 export const setup = (rule, reason) => because("setup", rule, reason);
 export const decision = (rule, reason) => because("decision", rule, reason);
+// 6.3.1: a signed-in check on a target where signing in is not allowed (production `--server url` without
+// --allow-signin-remote) is not missing setup — it does not apply to this target: a scope skip, so the run is not
+// partial and does not fail for it (QUOTEFIELD production: A5/A7/2FA/A9, F0, FM7/FM10 made the run exit 1)
+export const NA_TARGET = "not applicable on this target";
+export const noSignedIn = (rule, target = TARGET) => (target && !target.signIn
+  ? scope(rule, `${NA_TARGET} — ${signInRefused(target)}`)
+  : setup(rule, "no signed-in storage — run `babysitter prepare` with LOGIN_EMAIL / LOGIN_PASSWORD"));
+// ST1–ST3 without a declared stage: a target whose stage nobody declared (no babysitter.config.json → stage, no Nexus)
+export const noStage = (rule) => scope(rule, `${NA_TARGET} — its stage (live | test) is not declared: set babysitter.config.json → stage, or run prepare with NEXUS_URL / NEXUS_API_KEY, to check test entities`);
 
 /** test.skip(cond, …) with a kind: skipBecause(test, !sells, { kind: "decision", rule: "M2", reason: "…" }). */
 export function skipBecause(t, cond, { kind, rule, reason }) {

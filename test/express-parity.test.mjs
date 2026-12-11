@@ -37,7 +37,10 @@ writeFileSync(join(repo, "babysitter.config.json"), JSON.stringify({
   name: "ledgerly", baseURL: site.url, login: { url: "/login" }, routes: ["/", "/pricing", "/form", "/terms"],
   acceptance: { company: { name: "Ledgerly", supportEmail: "help@ledgerly.test" }, auth: { signIn: "/login" } },
 }));
-const env = { ...process.env, BABYSITTER_ROOT: repo, BASE_URL: site.url, LOGIN_EMAIL: "user@ledgerly.test", LOGIN_PASSWORD: "pw", BABYSITTER_DNS: "0", CI: "", ROUTES: "" };
+const env = { ...process.env, BABYSITTER_ROOT: repo, BASE_URL: site.url, LOGIN_EMAIL: "user@ledgerly.test", LOGIN_PASSWORD: "pw", BABYSITTER_DNS: "0", CI: "", ROUTES: "",
+  // 6.3.1: the per-page time budget is the page engine's own (a cut is a scope skip the classic engine never makes):
+  // parity compares the checks, so it is off here
+  BABYSITTER_ROUTE_BUDGET_S: "0" };
 const BIN = join(TOOL, "bin/babysitter.mjs");
 const WORKERS = process.env.PARITY_WORKERS || "4";
 const PROJECTS = (process.env.PARITY_PROJECTS || "mobile-390,desktop-1440").split(",").flatMap((p) => ["--project", p]);

@@ -790,23 +790,24 @@ export const tapTargets = (page, { min = 40, hardBelow = 32 } = {}) => page.eval
     let own = 0;
     const w = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
     for (let n = w.nextNode(); n; n = w.nextNode()) if (!n.parentElement.closest("a, button")) own += n.nodeValue.replace(/[\s·|•,–—-]+/g, "").length;
-    return own >= 12; // words around it: a link in running text (WCAG 2.5.8 inline exception)
-  };
-  const pseudoRect = (el, r) => {
-    let box = { l: r.left, t: r.top, r: r.right, b: r.bottom };
-    const cs = getComputedStyle(el);
-    for (const p of ["::before", "::after"]) {
-      const s = getComputedStyle(el, p);
-      if (!s.content || s.content === "none" || s.content === "normal" || s.position !== "absolute" || s.display === "none" || s.pointerEvents === "none") continue;
-      if (!/relative|absolute|fixed|sticky/.test(cs.position)) continue;
-      const w = parseFloat(s.width), h = parseFloat(s.height), L = parseFloat(s.left), T = parseFloat(s.top);
-      if (![w, h, L, T].every(Number.isFinite)) continue;
-      const ox = r.left + (parseFloat(cs.borderLeftWidth) || 0), oy = r.top + (parseFloat(cs.borderTopWidth) || 0);
-      const pw = w + (parseFloat(s.paddingLeft) || 0) + (parseFloat(s.paddingRight) || 0), ph = h + (parseFloat(s.paddingTop) || 0) + (parseFloat(s.paddingBottom) || 0);
-      box = { l: Math.min(box.l, ox + L), t: Math.min(box.t, oy + T), r: Math.max(box.r, ox + L + pw), b: Math.max(box.b, oy + T + ph) };
+    if (own >= 12) return true; // words around it: a link in running text (WCAG 2.5.8 inline exception)
+    /* 6.3.1 (QUOTEFIELD footer "Questions? support@…", sign-in "New here? Get quotes"): WCAG 2.5.8's inline exception
+       is "the target is in a sentence or its size is otherwise constrained by the line-height of non-target text". A
+       short lead-in of real words ON THE SAME LINE as the link is that case, however few characters it has; the
+       12-character count above read the whole block and missed it. Separators (· | •) are not words, so a bare row of
+       links with dots between them is still measured. */
+    const ar = a.getBoundingClientRect();
+    const rng = document.createRange();
+    const w2 = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
+    for (let n = w2.nextNode(); n; n = w2.nextNode()) {
+      if (n.parentElement.closest("a, button") || !/\p{L}{2,}/u.test(n.nodeValue)) continue;
+      rng.selectNodeContents(n);
+      for (const q of rng.getClientRects()) if (q.width > 0 && Math.min(q.bottom, ar.bottom) - Math.max(q.top, ar.top) >= Math.min(q.height, ar.height) * 0.5) return true;
     }
-    return box;
+    return false;
   };
+  // 6.3.1: the same hit-area measurement as 3.5's open mobile menu (window.__uiHitBox, playwright/checks.js)
+  const pseudoRect = (el, r) => W.__uiHitBox(el, r);
   const groups = new Map();
   for (const el of Array.from(document.querySelectorAll(SEL)).slice(0, 1500)) {
     if (el.parentElement && el.parentElement.closest(SEL)) continue; // the outer control is the target

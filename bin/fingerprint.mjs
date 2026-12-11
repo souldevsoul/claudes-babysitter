@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve, basename } from "node:path";
 import { fingerprint } from "../lib/theme.js";
-import { lookalikes, register, DEFAULT_REGISTRY, projectName } from "../lib/registry.js";
+import { lookalikes, register, registryFor, projectName } from "../lib/registry.js";
 
 const args = process.argv.slice(2);
 const opt = (n) => { const i = args.indexOf(`--${n}`); return i >= 0 && args[i + 1] && !args[i + 1].startsWith("--") ? args[i + 1] : null; };
@@ -13,7 +13,7 @@ if (!repos.length) repos.push(process.cwd());
 const results = [];
 for (const repo of repos) {
   const cfg = existsSync(join(repo, "babysitter.config.json")) ? JSON.parse(readFileSync(join(repo, "babysitter.config.json"), "utf8")) : {};
-  const where = opt("registry") || cfg.registry || DEFAULT_REGISTRY;
+  const where = opt("registry") || registryFor(repo, cfg);
   const name = projectName(repo, cfg);
   const fp = fingerprint(repo);
   const twins = await lookalikes(name, fp, { where, threshold: Number(opt("threshold") || cfg.similarityThreshold || 0.8) });
