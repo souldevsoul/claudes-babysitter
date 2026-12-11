@@ -87,8 +87,9 @@ try {
     assert.deepEqual(res2.skipped.map((s) => `${s.path}<${s.rep}`), ["/privacy</terms", "/cookie-policy</terms"]);
     assert.equal(P.fastSiteRoutes(routes, (r) => frame[r.path], { env: { BABYSITTER_RUN_PROFILE: "full" } }).routes.length, routes.length);
   });
-  await t("group: the page frame by default; run.fastGroup template uses the repo's template, the frame where it has none", () => {
-    assert.equal(P.fastGroup({}, {}), "frame");
+  await t("group: the repo's template by default; run.fastGroup frame uses the rendered frame; template uses the repo's template, the frame where it has none", () => {
+    assert.equal(P.fastGroup({}, {}), "template");
+    assert.equal(P.fastGroup({}, { run: { fastGroup: "frame" } }), "frame");
     assert.equal(P.fastGroup({}, { run: { fastGroup: "template" } }), "template");
     assert.equal(P.fastGroup({ BABYSITTER_FAST_GROUP: "frame" }, { run: { fastGroup: "template" } }), "frame");
     const fp = { frame: "f1", frameLabel: "section.hero" };

@@ -16,6 +16,7 @@ import { resolveStage } from "../lib/stage.js";
 import { translationKeys } from "../lib/content-lint.js";
 import { loadConfig, loadRoutes, loadLocales, applyLocale as applyDetected, localize, STORAGE, STATE_DIR, ROOT, authTag, storageFor } from "./project.js";
 import { existsSync } from "node:fs";
+import { readSnapshot } from "./snapshots.js";
 import { scope, config, decision } from "./skip.js";
 import { cfg, cc, ROUTES, PUBLIC, STRICT, on, why, DNS, DETECTED, DEF, LOCALES, DEFAULT_LOCALE, CACHE, STAGE, KEYS, keys, fmt, hard, note, once, TEXT_PASS, byText, open, ctxFor, registerRoutes } from "./suites/content.js";
 // the checks of every route (playwright/suites/content.js): their own tests in the classic engine; in the page engine
@@ -35,13 +36,18 @@ test.describe("content site-wide", () => {
     const record = async (page, path, loc, template) => { const rec = k.pageRecord(path, await k.collectCopy(page), loc?.code || null); rec.extras = await cp.copyExtrasData(page).catch(() => null); rec.slugs = rec.extras?.slugs || []; rec.template = template || null; return rec; };
     async function crawlOnce(browser, loc = null) {
         const recs = [];
+        let fromSnap = 0;
         for (const route of ROUTES) {
+            // 6.2.0: the default language's record from the route's page test (its one load), when it has one
+            const sn = !loc ? readSnapshot(test.info().project.name, route)?.collected?.copyRecord : null;
+            if (sn && !("error" in sn) && sn.value) { recs.push(sn.value); fromSnap++; continue; }
             const ctx = await ctxFor(browser, route);
             const page = await ctx.newPage();
             await open(page, route.path, loc);
             recs.push(await record(page, route.path, loc, route.template));
             await ctx.close();
         }
+        if (fromSnap) test.info().annotations.push({ type: "snapshot", description: `${fromSnap} of ${ROUTES.length} route(s) read from the page tests' snapshots${loc ? ` [${loc.code}]` : ""}` });
         // legal pages the footer links to but the crawl did not reach
         const seen = new Set(recs.map((x) => x.route.replace(/\/$/, "") || "/"));
         // 5.6.1: a link on a French page reads /fr/terms; the route is /terms (open() adds the language again: /fr/fr/terms

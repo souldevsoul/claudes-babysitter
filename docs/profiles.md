@@ -11,9 +11,9 @@ and swap), so a faster run has to do less work, not the same work in parallel.
 |---|---|---|
 | when | the default: `babysitter e2e` locally, the pre-push gate, CI on push / pull request | `e2e --full`, `e2e --profile full`, CI on `schedule` / `deployment_status` / `workflow_dispatch` (the deploy workflow runs `e2e --full`), before handing a build to testers |
 | read-only checks | every route × viewport × role, on the route's one shared load | the same |
-| interactive checks | one representative route per **page frame** per viewport × role, plus every route the change reaches (full set) | every route |
+| interactive checks | one representative route per **page template** (or page frame) per viewport × role, plus every route the change reaches (full set) | every route |
 | site-wide tests that act on pages (M1, B4, 6.12 clicks, the dropdown marks of 1.2) | the representative and affected routes | every route |
-| what is not run | listed: each skipped check is a by-design scope skip naming the route of its frame where it ran | — |
+| what is not run | listed: each skipped check is a by-design scope skip naming the route of its template where it ran | — |
 
 `run.profile: "full"` in babysitter.config.json makes full the default. The Playwright config run without the bin (the
 tool's own tests, `npx playwright test -c …`) is `full`.
@@ -22,6 +22,14 @@ tool's own tests, `npx playwright test -c …`) is `full`.
 first content section, without colours or text) — the grouping R11 and the state walk already use. The representative
 is the first route of the frame in the run (crawl order with one worker); with several workers or tabs it is whichever
 page test claims the frame first. Every route still has its read-only checks.
+
+**Template (the default) or frame** (`run.fastGroup: "template" | "frame"`, `--fast-group frame`): by default the
+representative is chosen per page *template* of the repo (`lib/page-templates.js`: the shell around the page and the page-building frame component
+it imports — the grouping of the 768 sample) instead of per rendered frame. Coarser: on WALKTHRU every page of the site
+layout without a frame component is one template (16 routes → 2 templates), against 8 rendered frames at 390. Measured on
+WALKTHRU, the frame grouping spent ~19 min on the 390 page tests alone (8 representatives of 2–3 min each), so the
+template is the default; `--fast-group frame` samples finer at that cost. Fewer representatives make a faster run that
+samples more; a route the repo does not map keeps its rendered frame.
 
 **Affected routes.** `lib/affected-routes.js` over the git diff since the last full run (its commit is recorded in
 `.babysitter/run-mode.json`), else since the branch left main, plus the uncommitted files. A change to what every page
