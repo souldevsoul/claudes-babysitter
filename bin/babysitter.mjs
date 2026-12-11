@@ -511,7 +511,10 @@ switch (cmd) {
       const m = args[i].match(/^--reporter(?:=(.*))?$/);
       if (!m) continue;
       const val = m[1] ?? args[i + 1];
-      if (val && !/(^|,)json(,|$)/.test(val)) { if (m[1] !== undefined) args[i] = `--reporter=${val},json`; else args[i + 1] = `${val},json`; }
+      // 6.3.0: and the findings reporter (the exit code and --last-failed of page tests whose checks failed)
+      const fr = join(root, "playwright/findings-reporter.js");
+      const add = [...(/(^|,)json(,|$)/.test(val || "") ? [] : ["json"]), ...(String(val || "").includes("findings-reporter") ? [] : [fr])].join(",");
+      if (val && add) { if (m[1] !== undefined) args[i] = `--reporter=${val},${add}`; else args[i + 1] = `${val},${add}`; }
       env.PLAYWRIGHT_JSON_OUTPUT_NAME = join(ROOT, ".babysitter/report.json");
     }
     // 6.0.0 page engine: a spec file named on the command line (`e2e forms.spec`) means that suite — its per-route
@@ -574,6 +577,9 @@ switch (cmd) {
       const sum = summarize({ root: ROOT, only, args, cfg, configured: { viewports: planOn ? vps : full }, byDesign: byDesign.length ? [`viewports ${byDesign.join(", ")} (${fast ? "--fast" : "viewport plan"}: 390 + 1440 for every route, 768 on a sample; --full-matrix runs every width)`] : [], lastFailed, selection, textPass, phases, engine: eng, profile: prof.profile, rerun: `${RUN} e2e --skip-prepare --last-failed${only ? ` --only ${only}` : ""}${env.BABYSITTER_PROFILE === "quick" ? " --quick" : ""}${eng === "express" ? " --express" : eng === "classic" ? " --classic" : ""}` });
       console.log(`\n${sum.text}`);
       if (sum.textBlocking && !status) status = 1;
+      // 6.3.0: a page test with failed checks passes at the Playwright level (no worker restart); the findings reporter
+      // fails the Playwright run for them, and this makes sure: a failed check is a non-zero exit
+      if (!status && sum.counts?.failed) status = 1;
       // Jev triage of every finding of the run (ordering only), when Jev is on
       if (textPass && !noJev) await forward(process.execPath, [join(root, "bin/jev-triage.mjs"), "--quiet"], { stdio: "inherit", env });
       if (!status && sum.rolesNotChecked?.length) status = 1;

@@ -119,6 +119,16 @@ here?" to the customer sign-up fail. Guildhall's `/signin?role=specialist` — t
 on all four. Settings: `forms.roleAuth` (role words, door words and selectors, explicit routes, threshold).
 Details: [`CHANGELOG.md`](CHANGELOG.md).
 
+## What changed in 6.3.0 (no worker restart on findings; M1 on every route)
+
+A page test whose checks ran to completion now **passes** at the Playwright level even when checks failed, so
+Playwright no longer restarts the worker after each page with findings. Every check is still its own result in the
+summary, findings.json, report.json, fix-plan, `--last-failed` and the hooks, and the run still **exits 1** when any
+check failed (`playwright/findings-reporter.js`). A crash (a check that timed out or threw something other than its
+finding) still fails the page test. **M1** (the chosen currency on every page) is exempt from fast-profile sampling and
+reads every route. Details: [docs/express.md](docs/express.md), [docs/profiles.md](docs/profiles.md),
+[`CHANGELOG.md`](CHANGELOG.md).
+
 ## What changed in 6.2.0 (run profiles: fast by default, full on demand; optional tabs)
 
 [docs/profiles.md](docs/profiles.md). `babysitter e2e` now runs the **fast** profile by default (locally, in the

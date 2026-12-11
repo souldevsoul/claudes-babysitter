@@ -218,6 +218,56 @@ try {
     assert.equal(express.loads, 2);
     assert.deepEqual(list.map((x) => `${x.path[1]} ${x.title}`), ["/ 2.1 a", "/ 6.4 b", "/a 2.1 a"]);
   });
+  await t("6.3.0 M1 is exempt from fast-profile sampling: it reads every route in both profiles", () => {
+    const src = readFileSync(join(TOOL, "playwright/acceptance.spec.js"), "utf8");
+    const m1 = src.slice(src.indexOf('test("M1 the chosen currency applies on every page'), src.indexOf("// A6 asks only that a footer EXISTS"));
+    assert.ok(m1.length > 200, "M1's test found");
+    assert.doesNotMatch(m1, /fastRoutesFor|fastSiteRoutes/, "M1 does not sample routes in the fast profile");
+    assert.match(m1, /read-only target aborts/, "a switch the read-only guard aborts stays 'not tested'");
+    assert.match(m1, /pageFor\(auth\)/, "one context per audience for every currency");
+    const site = P.SITE_INTERACTIVE.find(([re]) => re.test("M1 the chosen currency applies on every page [BQA 9, BQA]"));
+    assert.match(site[2], /every route/);
+    // the other site-wide tests that act on pages still sample
+    for (const id of ["B4 one conversion everywhere", "6.12 every interactive element animates"]) assert.match(P.SITE_INTERACTIVE.find(([re]) => re.test(id))[2], /representative \+ affected/);
+  });
+  await t("6.3.0 findings reporter: failed checks fail the run, page tests with failed checks join .last-run.json", async () => {
+    const { default: R, failedChecks } = await import("../playwright/findings-reporter.js");
+    const d = mkdtempSync(join(tmpdir(), "bs-fr-")); dirs.push(d);
+    const att = (route, rules) => ({ name: "express-results.json", body: Buffer.from(JSON.stringify({ containerId: `c ${route}`, route: { path: route }, rules })) });
+    const page = (id, ...a) => [{ id, title: CONTAINER_TITLE, parent: { project: () => ({ name: "mobile-390" }) } }, { status: "passed", attachments: a }];
+    assert.deepEqual(failedChecks(page("x", att("/a", [{ title: "2.1 a", status: "failed" }, { title: "6.4 b", status: "passed" }, { title: "R7 c", status: "timedOut", crash: "timeout" }]))[1]).map((c) => `${c.page} ${c.title} ${c.crash}`), ["/a 2.1 a null", "/a R7 c timeout"]);
+    const r = new R();
+    r.onBegin({ projects: [{ outputDir: d }] });
+    const write = process.stdout.write;
+    const said = [];
+    process.stdout.write = (x) => { said.push(String(x)); return true; };
+    try {
+      r.onTestEnd(...page("p1", att("/a", [{ title: "2.1 a", status: "failed" }])));
+      r.onTestEnd(...page("p2", att("/b", [{ title: "2.1 a", status: "passed" }])));
+      r.onTestEnd(...page("p3", att("/c", [{ title: "6.4 b", status: "passed" }]), att("/d", [{ title: "6.4 b", status: "failed" }])));
+      r.onTestEnd({ id: "s1", title: "D1 no dead internal links", parent: { project: () => ({ name: "desktop-1440" }) } }, { status: "passed", attachments: [] });
+    } finally { process.stdout.write = write; }
+    assert.equal(said.length, 2, said.join(""));
+    assert.match(said[0], /1 check\(s\) failed on \/a @ mobile-390 .*no worker restart/);
+    assert.match(said[1], /failed on \/d @/);
+    assert.deepEqual(await r.onEnd({ status: "passed" }), { status: "failed" }, "a failed check fails the run");
+    assert.equal(await r.onEnd({ status: "interrupted" }), undefined, "an interrupted run stays interrupted");
+    const clean = new R();
+    clean.onTestEnd(...page("p2", att("/b", [{ title: "2.1 a", status: "passed" }])));
+    assert.equal(await clean.onEnd({ status: "passed" }), undefined, "no failed check: the run's own status");
+    // Playwright's LastRunReporter has written .last-run.json (crashed page tests and failed site-wide tests in it)
+    writeFileSync(join(d, ".last-run.json"), JSON.stringify({ status: "failed", failedTests: ["site-1"] }));
+    await r.onExit();
+    assert.deepEqual(JSON.parse(readFileSync(join(d, ".last-run.json"), "utf8")), { status: "failed", failedTests: ["site-1", "p1", "p3"] });
+    writeFileSync(join(d, ".last-run.json"), JSON.stringify({ status: "passed", failedTests: [] }));
+    await r.onExit();
+    assert.deepEqual(JSON.parse(readFileSync(join(d, ".last-run.json"), "utf8")), { status: "failed", failedTests: ["p1", "p3"] }, "a run whose only failures are findings");
+    const cfg = readFileSync(join(TOOL, "playwright/playwright.config.js"), "utf8");
+    assert.match(cfg, /reporter: \[\[FINDINGS_REPORTER\], \["list"\]/, "first, so its status reaches the other reporters");
+    const bin = readFileSync(join(TOOL, "bin/babysitter.mjs"), "utf8");
+    assert.match(bin, /if \(!status && sum\.counts\?\.failed\) status = 1;/, "the bin: a failed check is a non-zero exit");
+    assert.match(bin, /findings-reporter\.js/, "a --reporter on the command line keeps the findings reporter");
+  });
   await t("bin: --profile / --affected / --tabs are e2e flags; the gate runs the fast profile", () => {
     const src = readFileSync(join(TOOL, "bin/babysitter.mjs"), "utf8");
     assert.match(src, /take\("--profile"\)/);

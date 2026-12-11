@@ -12,7 +12,8 @@ and swap), so a faster run has to do less work, not the same work in parallel.
 | when | the default: `babysitter e2e` locally, the pre-push gate, CI on push / pull request | `e2e --full`, `e2e --profile full`, CI on `schedule` / `deployment_status` / `workflow_dispatch` (the deploy workflow runs `e2e --full`), before handing a build to testers |
 | read-only checks | every route × viewport × role, on the route's one shared load | the same |
 | interactive checks | one representative route per **page template** (or page frame) per viewport × role, plus every route the change reaches (full set) | every route |
-| site-wide tests that act on pages (M1, B4, 6.12 clicks, the dropdown marks of 1.2) | the representative and affected routes | every route |
+| site-wide tests that act on pages (B4, 6.12 clicks, the dropdown marks of 1.2) | the representative and affected routes | every route |
+| M1 the chosen currency applies on every page | every route (exempt from sampling, 6.3.0) | every route |
 | what is not run | listed: each skipped check is a by-design scope skip naming the route of its template where it ran | — |
 
 `run.profile: "full"` in babysitter.config.json makes full the default. The Playwright config run without the bin (the
@@ -44,9 +45,15 @@ A fast run does **not** see an interaction bug that exists only on a route that 
 representative — a burger that breaks on /about only, while / represents the frame; a dropdown on /terms that the
 state walk opens fine on /privacy. A full run does. Everything a page shows on load is still checked on every route.
 
-The site-wide checks that are *about* every page lose the most: M1 ("the chosen currency applies on every page")
-visits only the representatives, so on WALKTHRU the fast run did not report that GBP chosen still shows € on 14
-other pages (86 items). If a site's money or language switching matters, run `--full` before a release.
+The site-wide checks that are *about* every page lose the most. M1 ("the chosen currency applies on every page")
+visited only the representatives in 6.2.0, so on a target where the switch applies the fast run would not report that
+GBP chosen still shows € on the other pages of a template. **Since 6.3.0 M1 is exempt from sampling**: it reads every
+route in the fast profile too, as cheaply as it can — one browser context per audience for the whole test, one switch
+per currency, then one read per route (no other check runs on those loads). On a read-only target (production,
+signed out) the switch saves the choice with a POST the guard aborts, so M1 is **not tested** there in either profile:
+the summary's "Not tested" list says so per currency (`M1 GBP (public): choosing it sends POST /api/currency, which a
+read-only target aborts — the choice cannot apply, so the 16 route(s) were not read in GBP`). If a site's language
+switching matters, run `--full` before a release.
 
 So the freshness gate (`babysitter gate`, `doctor`, the Stop hook) wants a full run every `gate.fullEvery` days (default
 1; 0 turns it off): a fast run is fresh for the change it checked, and once the last full run is older than that, the
@@ -127,7 +134,7 @@ Site-wide tests that act on pages:
 |---|---|---|
 | 6.12 every interactive element animates what it shows, hides or changes | open-close | representative + affected routes |
 | B4 one conversion everywhere (currency switch, top-up dialog) | form | representative + affected routes |
-| M1 the chosen currency applies on every page | form | representative + affected routes |
+| M1 the chosen currency applies on every page | form | every route: exempt from sampling (6.3.0) |
 | 3.7 nav names … 1.2 ticks on one side (dropdown marks) | open-close | the marks are opened by the page tests on representative + affected routes |
 | 1.3/1.16 one look across pages (the home page's burger, once) | open-close | unchanged |
 | P2 every policy has the contents rail the others have | scroll | unchanged: a comparison of every policy page |
@@ -175,15 +182,19 @@ Production, signed out, `--server url`, 1 worker, one browser, 16 public routes,
 | fast, frame grouping (8 frames at 390) | stopped: ~19 min for the 390 page tests alone | — | — |
 | fast, `--affected /pricing,/about` (a typical push) | 33.3 min | 261 | 128 |
 | fast, `--tabs 2` | 21.8 min | 203 | 123 |
+| fast, 6.3.0 (no worker restart on findings, M1 on every route) | 21.6 min | 213 | 122 (the same set) |
+| fast, 6.3.0, `--tabs 2` | 20.6 min | 204 | 123 |
 
 Of the fast run's 27.5 min: prepare 1.3 min, page tests 14.3 min, site-wide 4.4 min, and 7.2 min of Playwright
 restarting the worker after each failed page test (56 restarts × ~7.7 s; WALKTHRU fails a check on nearly every page).
+6.3.0 removes those (a page test with failed checks passes; docs/express.md): 21.6 min, 23 worker starts left — one per
+project and one after each failing site-wide test.
 The two representatives cost 3 min each at 390; every other page test takes 6–15 s.
 
 Lost against the full run: 20 findings, every one an interactive check on a non-representative, unaffected route —
 3.5 / N12 / states (the phone menu) on /faq, /pricing, /terms, /privacy, /work-with-us, /about; 1.2/5.2 dropdowns on
 /faq and /pricing; money formats on /pricing (and 2 of 3 items on /); P1/P2 on /specialist-terms; M1 site-wide
-(above).
+(above; read on every route since 6.3.0).
 
 `--tabs 2` (swap stayed at 75 %, memory free ≥ 68 %, the guard never dropped a tab): 21.8 min, mostly because half
 as many page tests fail, so Playwright restarts the worker half as often. Its findings differed: the representative of
