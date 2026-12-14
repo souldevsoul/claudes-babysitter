@@ -159,7 +159,7 @@ Static (`babysitter content`) and rendered (content.spec, and `measure()` in eve
 | CT23 | a promise (escrow, guarantees, SLA, certifications …) no legal page describes; "no questions asked" while a policy sets conditions | Kindred ancvgr ql7sv4 |
 | CT24 | an h1 within one stemmed word of a sibling product's h1 (registry `~/.claudes-babysitter/copy.json`, `BABYSITTER_COPY_REGISTRY`) | Kindred brypwi |
 | CT25 | a URL on a host carrying the brand that is not the site's (`content.ownDomains`) | Kindred 2b9nt9 |
-| CT26 | a slug shown as a name (kebab-case text; `{x.slug}` in JSX) | Compass r7i2dc ebev0t |
+| CT26 | a slug shown as a name (kebab-case text; `{x.slug}` in JSX). 6.4.2: a word + particle compound ("move-in", "drop-off") is copy unless the site uses it as a path segment; parts of a comma list count only when every part is one token (a sentence is not a list) | Compass r7i2dc ebev0t |
 | CT27 | a worked example that adds up in credits but not in money | Compass wy8h00 |
 | CT28 | one letter case per heading (English); acronyms (AI, ML, API) keep their capitals | Compass 33jce3 8t3qh1 |
 | CT29 | an e-mail address drawn uppercase / capitalised / small caps | Compass wee3g3 |

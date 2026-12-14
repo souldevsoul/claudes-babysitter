@@ -154,6 +154,10 @@ the representative and affected routes are packed into the time left, by priorit
 run left out, then the checks that close the most tester cards), from the last run's measured cost of each check ×
 route × viewport, re-planned as the run goes. What does not fit is listed ("fast budget: not run", with the route and
 the viewport) and is the first thing the next fast run does. `--full` has no budget. docs/profiles.md.
+6.4.2: the budget applies from a project's first run — with no timing of its own it plans from this Mac's history of
+runs (`~/.claudes-babysitter/timing-history.json`), else from the built-in table of measured runs
+(`lib/default-costs.json`), re-plans from what the run measures as pages finish, and the summary says planned vs
+actual time.
 
 ## What changed in 6.1.0 (the site's structure, invariants, the push gate)
 

@@ -52,7 +52,9 @@ export const copyExtrasData = (page) => page.evaluate(() => {
     if (slugs.length > 60 || el.children.length || el.closest(SKIP) || !vis(el)) continue;
     const t = clean(el.textContent);
     if (/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(t)) { if (el.closest("a[href]") && (el.closest("a[href]").getAttribute("href") || "").includes(t) && /^https?:|^\//.test(el.closest("a[href]").getAttribute("href") || "") && el.closest("a").textContent.trim() !== t) continue; slugs.push({ text: t, where: where(el), selector: sel(el) }); }
-    else for (const part of t.split(/\s*[,·•|]\s*/)) if (/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(part) && t.split(/\s*[,·•|]\s*/).length >= 2) slugs.push({ text: part, where: where(el), selector: sel(el) });
+    // a list of tokens ("image-synthesis · audio-generation"): every part one token — 6.4.2: a sentence that lists
+    // with commas ("Move-in, move-out, before and after building work") is copy, not a list of identifiers
+    else { const parts = t.split(/\s*[,·•|]\s*/).filter(Boolean); if (parts.length >= 2 && parts.every((x) => !/\s/.test(x))) for (const part of parts) if (/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(part)) slugs.push({ text: part, where: where(el), selector: sel(el) }); }
   }
   // headings, form texts (an acronym typed into a brief), numbered sections and the contents list
   const headings = Array.from(document.querySelectorAll("h1, h2, h3")).filter(vis).map((h) => ({ tag: h.tagName.toLowerCase(), text: clean(h.textContent), where: where(h), selector: sel(h), caps: getComputedStyle(h).textTransform === "uppercase" }));

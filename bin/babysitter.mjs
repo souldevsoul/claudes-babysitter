@@ -531,19 +531,28 @@ switch (cmd) {
         try { fplan = JSON.parse(rf(join(ROOT, ".babysitter/fast-plan.json"), "utf8")); } catch { }
         const routesAll = lr4(cfg4).map(rk4).filter((k) => !fplan?.drop?.[k]);
         const vpNames = vp4(cfg4, env).map((v) => v.name);
-        const projects = prev ? [...new Set(prev.pages.map((p) => p.project))].filter((p) => vpNames.includes(p)) : [];
+        // 6.4.2: the last run's viewports when it had them all; else (no timing here, or a new width) the run's own
+        const prevProjects = prev ? [...new Set(prev.pages.map((p) => p.project))].filter((p) => vpNames.includes(p)) : [];
+        const own = !!prev && prevProjects.length > 0;
+        const projects = own ? prevProjects : vpNames;
         const grp = env.BABYSITTER_FAST_GROUP || cfg4.run?.fastGroup || "template";
-        const reps = grp === "template" && fplan?.templates?.length ? fplan.templates.map((t) => t.sample) : [...new Set((prev?.cells || []).filter((c) => c.status !== "skipped").map((c) => c.route))];
-        const siteCells = prev ? B.siteTimes(join(ROOT, ".babysitter")) : [];
-        const plan = prev && projects.length ? B.planBudget({ budgetMs: bms, prev, projects, reps, affected: affectedInfo?.all ? "all" : affectedInfo?.routes || [], midProject: fplan?.mid || null, midRoutes: fplan?.midRoutes || null, routes: routesAll, carry, values: B.toolValues(root), siteCells }) : null;
+        const reps = grp === "template" && fplan?.templates?.length ? fplan.templates.map((t) => t.sample) : own ? [...new Set((prev?.cells || []).filter((c) => c.status !== "skipped").map((c) => c.route))] : (fplan?.midRoutes || routesAll);
+        const siteCells = own ? B.siteTimes(join(ROOT, ".babysitter")) : [];
+        // 6.4.2: the cost model — for the checks the last run never measured, and the whole plan when there is no last
+        // run here (the machine's history, then the built-in table; lib/cost-model.js)
+        const { costModel } = await import("../lib/cost-model.js");
+        let model = null;
+        try { model = costModel(); } catch { model = null; }
+        const startMs = Number(env.BABYSITTER_RUN_START) || runStart;
+        const plan = projects.length && (own || model) ? B.planBudget({ budgetMs: bms, prev: own ? prev : null, projects, reps, affected: affectedInfo?.all ? "all" : affectedInfo?.routes || [], midProject: fplan?.mid || null, midRoutes: fplan?.midRoutes || null, routes: routesAll, carry, values: B.toolValues(root), siteCells, model, elapsedMs: Date.now() - startMs }) : null;
         if (plan) {
           wf(budgetFile, JSON.stringify(plan, null, 2));
           env.BABYSITTER_FAST_BUDGET = budgetFile;
           env.BABYSITTER_FAST_BUDGET_LEDGER = ledgerFile;
           const m = (ms) => `${(ms / 60_000).toFixed(1)} min`;
           budgetInfo = { budgetMs: bms, plan };
-          console.error(`babysitter e2e: fast budget ${m(bms)} (run.fastBudget; --fast-budget <min>, 0 = none) — the last run's numbers leave ${m(plan.availableMs)} for the checks that act on pages after ${m(plan.fixedMs)} of read-only and site-wide work; ${plan.cells.filter((c) => c.run).length} of ${plan.cells.length} interactive check × route × viewport planned${carry.length ? `, ${carry.length} carried over from the last run first` : ""}; the run re-plans as it goes and lists what it leaves out. --full runs every check.`);
-        } else console.error(`babysitter e2e: fast budget ${Math.round(bms / 60_000)} min — no timing of an earlier run here (.babysitter/timing.json), so this run is not budgeted; it measures, and the next fast run plans from it.`);
+          console.error(`babysitter e2e: fast budget ${m(bms)} (run.fastBudget; --fast-budget <min>, 0 = none) — ${plan.own ? "the last run's numbers" : `no timing of an earlier run here: ${plan.source}`} leave ${m(plan.availableMs)} for the checks that act on pages after ${m(plan.fixedMs)} of read-only and site-wide work; ${plan.cells.filter((c) => c.run).length} of ${plan.cells.length} interactive check × route × viewport planned${carry.length ? `, ${carry.length} carried over from the last run first` : ""}; the run re-plans as it goes and lists what it leaves out. --full runs every check.`);
+        } else console.error(`babysitter e2e: fast budget ${Math.round(bms / 60_000)} min — no viewport to plan for, so this run is not budgeted.`);
       }
     }
     // a --reporter on the command line replaces the config's reporters: keep the JSON report the summary, findings.json,
@@ -607,7 +616,7 @@ switch (cmd) {
     }
     // 6.4.0: what the fast budget left out (the next fast run starts with it)
     let budgetDone = null;
-    if (budgetInfo) { try { const B = await import("../lib/fast-budget.js"); budgetDone = B.finishBudget(budgetFile, ledgerFile); } catch { } }
+    if (budgetInfo) { try { const B = await import("../lib/fast-budget.js"); budgetDone = B.finishBudget(budgetFile, ledgerFile); if (budgetDone) budgetDone.wallMs = Date.now() - runStart; } catch { } }
     // the summary: what ran, what did not, failures by page, and the command that re-checks only the failures
     try {
       const { summarize } = await import("../lib/run-summary.js");
@@ -620,6 +629,12 @@ switch (cmd) {
       const RUN = existsSync(join(ROOT, "node_modules/claudes-babysitter/bin/babysitter.mjs")) ? "npx --no babysitter" : `node ${relative(ROOT, join(root, "bin/babysitter.mjs")) || join(root, "bin/babysitter.mjs")}`;
       const sum = summarize({ root: ROOT, only, args, cfg, configured: { viewports: planOn ? vps : full }, byDesign: byDesign.length ? [`viewports ${byDesign.join(", ")} (${fast ? "--fast" : "viewport plan"}: 390 + 1440 for every route, 768 on a sample; --full-matrix runs every width)`] : [], lastFailed, selection, textPass, phases, engine: eng, profile: prof.profile, budget: budgetDone, rerun: `${RUN} e2e --skip-prepare --last-failed${only ? ` --only ${only}` : ""}${env.BABYSITTER_PROFILE === "quick" ? " --quick" : ""}${eng === "express" ? " --express" : eng === "classic" ? " --classic" : ""}` });
       console.log(`\n${sum.text}`);
+      // 6.4.2: this Mac's history of what each check costs (the fast budget of a project with no timing plans from it);
+      // a run in the OS temp folder (the tool's own tests) is not written
+      try {
+        const H = await import("../lib/cost-model.js");
+        if (eng === "page" && !lastFailed && !H.isScratchRoot(ROOT)) H.updateHistory(sum.timing, { file: H.historyFile(env) });
+      } catch { }
       if (sum.textBlocking && !status) status = 1;
       // 6.3.0: a page test with failed checks passes at the Playwright level (no worker restart); the findings reporter
       // fails the Playwright run for them, and this makes sure: a failed check is a non-zero exit

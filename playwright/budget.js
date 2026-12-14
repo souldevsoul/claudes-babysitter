@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decide, readLedger, writeLedger, cellKey, pageKey, shortTitle, budgetSkipText, toolValues } from "../lib/fast-budget.js";
 import { isFast } from "../lib/run-profile.js";
+import { costModel } from "../lib/cost-model.js";
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), "..");
 let PLAN;
@@ -37,15 +38,30 @@ export function cellGate({ project, route, title, id, current = null }) {
   if (prev) return prev.ran ? null : budgetSkipText({ id, title, route, project, minutes: minutes(plan), why: prev.why });
   const now = Date.now();
   const cur = current ? { key: pageKey(current.project, current.route), fixedSoFarMs: Math.max(0, now - current.t0 - (current.interactiveMs || 0)) } : null;
-  const d = decide(plan, { key, project, route, title }, { ledger, now, startedAt: START(), current: cur });
+  const d = decide(plan, { key, project, route, title, estMs: estOf(plan, key, project, route, title) }, { ledger, now, startedAt: START(), current: cur });
   if (d.run) return null;
   writeLedger(LEDGER(), { t: "cell", key, project, route, title: shortTitle(title), ran: false, estMs: d.estMs, leftMs: d.leftMs, why: d.why, at: now });
   return budgetSkipText({ id, title, route, project, minutes: minutes(plan), why: d.why });
 }
-/** A budgeted cell that ran: its time, for the next decisions and the summary. */
+let MODEL;
+/** 6.4.2: a cell's estimate — the plan's, else (a check the plan did not list) the cost model's. */
+function estOf(plan, key, project, route, title) {
+  const c = (plan.__byKey ||= new Map(plan.cells.map((x) => [x.key, x]))).get(key);
+  if (c) return c.estMs;
+  try { MODEL ??= costModel(); return MODEL.cell(project, route, title) ?? undefined; } catch { return undefined; }
+}
+/** A budgeted cell that ran: its time (and its estimate: how this run compares, 6.4.2), for the next decisions and the summary. */
 export function cellRan({ project, route, title, ms }) {
+  const plan = budgetPlan();
+  if (!plan) return;
+  const key = cellKey(project, route, title);
+  writeLedger(LEDGER(), { t: "cell", key, project, route, title: shortTitle(title), ran: true, ms, estMs: route === "site-wide" ? 0 : estOf(plan, key, project, route, title) || 0, at: Date.now() });
+}
+/** 6.4.2: a site-wide test that ended (any of them): its time — the site-wide work still ahead is re-estimated from it. */
+export function siteDone({ project, title, ms }) {
   if (!budgetPlan()) return;
-  writeLedger(LEDGER(), { t: "cell", key: cellKey(project, route, title), project, route, title: shortTitle(title), ran: true, ms, at: Date.now() });
+  const p = String(project).replace(/ · .*$/, "");
+  writeLedger(LEDGER(), { t: "site", key: cellKey(p, "site-wide", title), project: p, title: shortTitle(title), ms, at: Date.now() });
 }
 /** A page test that finished: its read-only (fixed) time — how this run compares with the last one. */
 export function pageDone({ project, route, ms, interactiveMs }) {

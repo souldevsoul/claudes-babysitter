@@ -39,7 +39,7 @@ import * as SNAP from "./snapshots.js";
 import { because } from "../lib/skip-kinds.js";
 import { isFast, isInteractive, phaseOfClass, fastSkipText } from "../lib/run-profile.js";
 import { tabsOf, batches, pool, makeGuard, tabsLogger } from "../lib/tabs.js";
-import { budgetPlan, cellGate, cellRan, pageDone } from "./budget.js";
+import { budgetPlan, cellGate, cellRan, pageDone, siteDone } from "./budget.js";
 
 // 6.0.0: the page engine (default) is express mode with one page test per route for EVERY suite (page.spec.js);
 // "express" is the 5.x mode (one page test per route per suite file); "classic" a fresh page per check.
@@ -236,7 +236,10 @@ const wrapSite = (fn) => {
   const w = async function (fixtures, info) {
     const rec = { soft: [] };
     let thrown = null;
+    const t0 = Date.now();
     await siteAls.run(rec, async () => { try { await fn(fixtures, info); } catch (e) { thrown = e; } });
+    // 6.4.2: the fast budget re-estimates the site-wide work still ahead from the tests done (playwright/budget.js)
+    if (String(info.project?.name || "").endsWith(" · site-wide")) siteDone({ project: info.project.name, title: info.title, ms: Date.now() - t0 });
     if (thrown && !isFinding(thrown)) {
       // a crash: fails the test; the findings recorded before it are said in its message
       if (rec.soft.length && thrown instanceof Error) thrown.message += `\n\n(and ${rec.soft.length} finding(s) before the crash:\n${rec.soft.map(msgOf).join("\n")})`;

@@ -210,6 +210,18 @@ try {
     writeFileSync(join(d, ".babysitter/run-mode.json"), JSON.stringify({ engine: "page", at: new Date(Date.now() - 9 * 86400000).toISOString(), ...treeState(d) }));
     assert.match(freshness(d).why, /days old/);
   });
+  // 6.4.2 (WALKTHRU /signin "02.03.2025 move-in", /about "Move-in, move-out …"): a hyphenated English compound is
+  // copy, not a slug — unless the site uses it as one (a path segment); real slugs still fire
+  await t("CT26: \"move-in\" / \"move-out\" in copy are not slugs; the same word as a path segment is, and \"image-synthesis\" still is", async () => {
+    const { slugFindings, isCompound } = await import("../lib/copy-rules.js");
+    assert.ok(isCompound("move-in") && isCompound("drop-off") && isCompound("walk-through") && !isCompound("image-synthesis") && !isCompound("move-in-date"));
+    const signin = { route: "/signin", slugs: [{ text: "move-in", where: "span.mono" }, { text: "move-out", where: "span.mono" }], segs: [{ text: "Record the move in day" }, { text: "Move out without a fight" }] };
+    assert.deepEqual(slugFindings([signin, { route: "/about", segs: [{ text: "Move in, move out" }] }]), []);
+    const asPath = slugFindings([signin, { route: "/services", segs: [{ text: "Move out" }], links: [{ path: "/services/move-out", label: "Move out" }] }]);
+    assert.deepEqual(asPath.map((f) => f.what.match(/"([^"]+)"/)[1]), ["move-out"], JSON.stringify(asPath));
+    const real = slugFindings([{ route: "/request", slugs: [{ text: "image-synthesis" }] }, { route: "/tasks", segs: [{ text: "Image Synthesis" }] }]);
+    assert.equal(real.length, 1);
+  });
 } finally {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 }

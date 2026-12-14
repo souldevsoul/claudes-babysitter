@@ -204,6 +204,105 @@ try {
     assert.deepEqual({ ...classifySkip({ title, annotations: [{ type: "skip", description: d }] }), reason: "" }, { kind: "scope", rule: "money", reason: "" });
     assert.equal(B.parseBudgetSkip(d).project, "desktop-1440");
   });
+  /* ───────── 6.4.2: no timing of this project — the cost model plans, the run re-plans from what it measures ───────── */
+  await t("cost model: the built-in table knows every interactive check at 390 / 768 / 1440, public and signed in, and the page tests' read-only time", async () => {
+    const CM = await import("../lib/cost-model.js");
+    const m = CM.costModel({ history: null });
+    assert.match(m.source, /built-in table/);
+    assert.ok(m.titles().length >= 20, m.titles().join("\n"));
+    assert.ok(m.titles().some((t) => /^states\b/.test(t)) && m.titles().some((t) => /^R1 /.test(t)));
+    for (const vp of ["mobile-390", "tablet-768", "desktop-1440"]) for (const route of ["public /", "admin /admin"]) {
+      assert.ok(m.page(vp, route) > 500, `${vp} ${route}`);
+      // the state walk runs at 390 and 1440 (at 768 it is a scope skip of its own: measured at ~0)
+      if (vp !== "tablet-768") assert.ok(m.cell(vp, route, STATES) > 1000, `states @ ${vp} ${route}: ${m.cell(vp, route, STATES)}`);
+    }
+    assert.equal(CM.vpOf("tablet-768 · site-wide"), "768");
+    assert.equal(CM.audOf("caseworker /work"), "signed");
+    assert.equal(m.cell("mobile-390", "public /", "ZZ1 a check nobody measured"), null);
+  });
+  await t("cost model: the machine's history (per-run medians, last 15 kept) comes before the built-in table; a temp-folder run is not written", async () => {
+    const CM = await import("../lib/cost-model.js");
+    const file = join(dir, "history.json");
+    const run = (ms) => ({ cells: [{ project: "mobile-390", route: "public /", title: STATES, ms, status: "passed" }, { project: "mobile-390", route: "public /a", title: STATES, ms: ms + 2, status: "passed" }], pages: [{ project: "mobile-390", route: "public /", ms: 9_000, interactiveMs: ms }], siteWide: [{ title: "M1 the chosen currency applies on every page [BQA 9]", project: "desktop-1440 · site-wide", ms: 4_000 }] });
+    for (let i = 0; i < 17; i++) CM.updateHistory(run(1_000 + i), { file });
+    const h = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(h.runs, 17);
+    assert.equal(h.cells[`${B.shortTitle(STATES)}|390|public`].length, CM.HISTORY_KEEP);
+    const m = CM.costModel({ history: CM.historyTable(file) });
+    assert.match(m.source, /history of 17 run/);
+    assert.equal(m.cell("mobile-390", "public /x", STATES), 1_010, "the median of the kept per-run medians");
+    assert.ok(m.cell("desktop-1440", "public /", R1) > 0, "a check the history lacks: the table");
+    assert.equal(m.site("M1 the chosen currency applies on every page", "desktop-1440"), 4_000);
+    assert.equal(CM.isScratchRoot(join(dir, "proj")), true);
+    assert.equal(CM.isScratchRoot("/Users/someone/Desktop/product"), false);
+    assert.equal(CM.historyFile({ BABYSITTER_TIMING_HISTORY: "off" }), null);
+  });
+  await t("no timing.json: the plan is made from the cost model (elapsed prepare, page and site-wide estimates), not skipped", async () => {
+    const CM = await import("../lib/cost-model.js");
+    const model = CM.costModel({ history: null });
+    const routes = ["public /", "public /pricing", "user /account"];
+    const p = B.planBudget({ budgetMs: 10 * 60_000, prev: null, model, elapsedMs: 40_000, projects: ["mobile-390", "tablet-768", "desktop-1440"], reps: ["public /", "user /account"], routes, midProject: "tablet-768", midRoutes: ["public /"], values: VALUES });
+    assert.ok(p, "a plan");
+    assert.equal(p.own, false);
+    assert.match(p.source, /built-in table/);
+    assert.equal(p.pages.length, 3 + 1 + 3, "768 opens its sample only");
+    assert.ok(p.fixedMs >= 40_000 + p.pages.reduce((s, x) => s + x.fixedMs, 0), "prepare so far + read-only page time");
+    assert.ok(p.siteTests?.length > 0 && p.siteWideMs > 0, "site-wide tests estimated per width");
+    assert.ok(p.cells.length >= 20 * 2, "every known interactive check on the representatives");
+    assert.ok(p.plannedTotalMs <= p.budgetMs);
+    const tight = B.planBudget({ budgetMs: p.fixedMs - 40_000 + 60_000, prev: null, model, elapsedMs: 40_000, projects: ["mobile-390", "tablet-768", "desktop-1440"], reps: ["public /", "user /account"], routes, midProject: "tablet-768", midRoutes: ["public /"], values: VALUES });
+    assert.ok(tight.cells.some((c) => c.run) && tight.cells.some((c) => !c.run), "a minute for the checks: some planned, the rest deferred");
+    assert.ok(tight.plannedMs <= 60_000 + 1);
+    assert.equal(B.planBudget({ budgetMs: 10 * 60_000, prev: null, model: null, projects: ["mobile-390"], reps: [], routes }), null, "no model, no last run: none");
+  });
+  await t("run time re-plans from what this run measures: checks cheaper than estimated let more in; dearer ones let fewer; the site-wide tests done count", () => {
+    const cells = ["states x", "R1 a", "1.4 b", "N1 c", "3.6 d", "1.9 e"].map((title) => ({ project: "mobile-390", route: "public /", title, ms: 20_000, status: "passed", measured: true }));
+    const pages = [{ project: "mobile-390", route: "public /", ms: 130_000, interactiveMs: 120_000 }, { project: "mobile-390", route: "public /b", ms: 10_000, interactiveMs: 0 }];
+    const pl = B.planBudget({ budgetMs: 100_000, prev: { totalMs: 0, playwrightMs: 0, siteWideMs: 0, cells, pages }, projects: ["mobile-390"], reps: ["public /"], routes: ["public /", "public /b"] });
+    const ran = (ms, n) => { const l = { cells: new Map(), pages: new Map(), site: new Map() }; for (const c of pl.cells.slice(0, n)) l.cells.set(c.key, { ...c, ran: true, ms, estMs: c.estMs }); return l; };
+    const last = pl.cells[pl.cells.length - 1];
+    const at = (ledger) => B.decide(pl, last, { ledger, now: 30_000, startedAt: 0, current: { key: B.pageKey("mobile-390", "public /"), fixedSoFarMs: 10_000 } });
+    // 30 s gone, 10 s of read-only work ahead: 60 s left for 3 open cells estimated at 20 s each — but the last is ranked last
+    assert.equal(at(ran(20_000, 1)).run, false, "as estimated: no room for the last one");
+    assert.equal(at(ran(4_000, 3)).run, true, "the first three cost a fifth of the estimate: the rest fit");
+    assert.equal(at(ran(60_000, 3)).estMs > 20_000, true, "dearer than estimated: the open cells are estimated dearer");
+    const { __pages, __site, __byKey, ...bare } = pl;
+    const sc = B.runScale({ ...bare, own: false, siteTests: [{ key: "mobile-390|site-wide|M1 x", estMs: 100_000 }] }, { cells: new Map(), pages: new Map(), site: new Map([["mobile-390|site-wide|M1 x", { ms: 10_000 }]]) });
+    assert.ok(sc.site < 0.2, `a site-wide test 10× faster than the table: the site-wide work ahead scales down (${sc.site})`);
+    assert.equal(sc.fixed, 1, "the page tests keep their own scale");
+  });
+  // 6.4.2: a real fast run of a fixture product with no timing.json and no history lands within ±15 % of a small budget.
+  // The fixture (test/fixtures/express/server.mjs, 5 routes × 390 / 768 / 1440) takes ~8 min unbudgeted in one worker;
+  // the budget is 4 min. One Chromium, one worker (NO_BROWSER=1 skips it; ~4 min).
+  if (process.env.NO_BROWSER || process.env.BABYSITTER_TEST_NO_BROWSER) console.log("  - fixture run: skipped (NO_BROWSER)");
+  else await t("no timing.json: a fixture run with a 4-min budget ends within ±15 % of it, and the summary says planned vs actual", async () => {
+    const { spawn } = await import("node:child_process");
+    const { start } = await import("./fixtures/express/server.mjs");
+    const site = await start();
+    const repo = join(dir, "fixture-run");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(repo, { recursive: true });
+    writeFileSync(join(repo, "package.json"), '{"name":"ledgerly","private":true}');
+    writeFileSync(join(repo, "babysitter.config.json"), JSON.stringify({ name: "ledgerly", baseURL: site.url, routes: ["/", "/pricing", "/form", "/terms", "/privacy"] }));
+    const BUDGET_MIN = Number(process.env.FIXTURE_BUDGET_MIN || 4);
+    const env = { ...process.env, BABYSITTER_ROOT: repo, BASE_URL: site.url, BABYSITTER_DNS: "0", CI: "", ROUTES: "", WORKERS: "1", BABYSITTER_TIMING_HISTORY: "off" };
+    const t0 = Date.now();
+    const c = spawn(process.execPath, [join(TOOL, "bin/babysitter.mjs"), "e2e", "--skip-prepare", "--no-jev", "--workers=1", "--reporter=dot", "--fast-budget", String(BUDGET_MIN)], { cwd: repo, env });
+    let out = "";
+    c.stdout.on("data", (d) => (out += d)); c.stderr.on("data", (d) => (out += d));
+    const killer = setTimeout(() => c.kill("SIGKILL"), BUDGET_MIN * 60_000 * 3);
+    await new Promise((r) => c.on("close", r));
+    clearTimeout(killer);
+    site.close();
+    const wall = Date.now() - t0, budget = BUDGET_MIN * 60_000;
+    const lines = out.split("\n").filter((l) => /fast budget|Fast budget|planned .* of|Time:/.test(l)).join("\n");
+    console.log(`    wall ${(wall / 60_000).toFixed(2)} min of a ${BUDGET_MIN}-min budget\n${lines.replace(/^/gm, "    | ")}`);
+    assert.match(out, /no timing of an earlier run here: the built-in table/, "planned from the built-in table");
+    assert.match(out, /planned [\d.]+ min of [\d.]+ min \(costs from the built-in table[^)]*\); took [\d.]+ min/, "planned vs actual in the summary");
+    assert.match(out, /not run \(fast budget: not run\)/, "the budget left work out (the fixture has more than the budget holds)");
+    assert.ok(wall <= budget * 1.15, `${(wall / 60_000).toFixed(2)} min > budget + 15 %`);
+    assert.ok(wall >= budget * 0.85, `${(wall / 60_000).toFixed(2)} min < budget − 15 % while work was left out`);
+  });
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

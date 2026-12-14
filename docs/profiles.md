@@ -1,3 +1,39 @@
+# 6.4.2 — the budget applies from the first run; the run re-plans from what it measures
+
+**No timing of this project** (no `.babysitter/timing.json`): 6.4.0–6.4.1 did not budget such a run, so a project's
+first fast run ran almost like `--full` (WALKTHRU signed in: 71 of 288 tests in 74 min against a 20-min budget). Now
+the plan always applies; the costs it has no measurement of come from `lib/cost-model.js`:
+
+1. **this Mac's history** — `~/.claudes-babysitter/timing-history.json` (`BABYSITTER_TIMING_HISTORY=<file>`, or `off`):
+   after every page-engine run, each key's median in that run is appended (the last 15 per key are kept; the estimate
+   is their median). A run in the OS temp folder (the tool's own tests) is not written.
+2. **the built-in table** — `lib/default-costs.json`: the medians of 10 measured runs (WALKTHRU public and signed in,
+   QUOTEFIELD, 2026-12), regenerated with `node bin/cost-table.mjs <timing.json | dir> …`.
+
+Keys: an interactive check (short title) × viewport (390 / 768 / 1440) × audience (public | signed in); the page
+test's read-only time by viewport × audience; a site-wide test's time **per route it covers** by check × viewport.
+A missing key falls back to the check at that width, then the check anywhere, then 15 s. The same model also fills in
+a check the project's own last run did not measure. The plan's fixed work is the prepare time already spent, the
+read-only time of every page test the run opens and the site-wide tests the model knows × the run's routes; every
+known interactive check on the representative and affected routes is a candidate cell, in the usual priority.
+
+**Re-planned from what this run measures** (`decide` / `runScale`): as page tests and site-wide tests end, the
+read-only and site-wide work still ahead is scaled by actual / estimated so far (0.05–5× when the plan came from the
+cost model, 0.3–2× from the project's own run); each open check is estimated from what the same check cost in this run
+at that width (averaged with its scaled estimate), else from its estimate × how the checks that ran compare with
+theirs. So a product much lighter or heavier than the table still lands near the budget.
+
+**Planned vs actual** in the summary: `planned 19.4 min of 20.0 min (costs from …); took 20.6 min (+3% of the
+budget); the checks that ran: 6.1 min measured vs 7.9 min estimated`.
+
+The page tests and the site-wide tests are scaled each by their own ratio (a product whose pages read faster than
+the table's need not have faster site-wide tests), and 15 s after the last test (Playwright's report, the summary) is
+reserved when the plan comes from the model.
+
+Measured on the express fixture (5 routes × 3 widths, no timing.json, history off, 1 worker): unbudgeted 7.9 min;
+`--fast-budget 4` → 3.8 min (−4 %), 211 interactive cells run, 194 left out and listed. test/fast-budget.test.mjs
+runs it and wants ±15 %.
+
 # 6.4.1 — what the 6.4.0 budget run lost, and the site-wide tests' fixed cost
 
 - **The state walk takes pager controls first.** Previous / Next, a carousel's dots and arrows, tabs (by label, by
@@ -53,8 +89,8 @@ opens, the site-wide tests) comes from the same run. The cells are ordered:
 budget − the wall clock since the run started (prepare included) − the read-only work still ahead (the page tests not
 yet run and the site-wide tests, scaled by how this run's read-only time compares with the last run's so far); the
 cells still open are packed into it in priority order, and the cell runs only if it is packed. A slower network or a
-faster tool corrects the plan as the run goes; the priority order holds. A run with no earlier timing is not budgeted:
-it measures, and the next one plans (said at the start).
+faster tool corrects the plan as the run goes; the priority order holds. (6.4.0–6.4.1: a run with no earlier timing
+was not budgeted. 6.4.2: it is — see "No timing of this project" below.)
 
 **What does not fit** is a by-design scope skip — `fast budget: not run — "R1 after a navigation …" on /pricing at
 mobile-390: the run's 20-min budget (run.fastBudget) went to higher-priority checks; the next fast run starts with it` —
