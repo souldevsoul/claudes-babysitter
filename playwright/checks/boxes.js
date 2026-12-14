@@ -808,6 +808,24 @@ export const tapTargets = (page, { min = 40, hardBelow = 32 } = {}) => page.eval
   };
   // 6.3.1: the same hit-area measurement as 3.5's open mobile menu (window.__uiHitBox, playwright/checks.js)
   const pseudoRect = (el, r) => W.__uiHitBox(el, r);
+  // 6.4.2: a row that is itself the click target (role=link / role=button / data-href / onclick, with a pointer
+  // cursor), or a row covered by a link stretched over it (a sibling <a> whose box or ::after covers the row), at
+  // least min × min and holding the control: the control's own box does not matter then
+  const rowTarget = (el, r) => {
+    for (let a = el.parentElement, depth = 0; a && depth < 6 && a !== document.body; a = a.parentElement, depth++) {
+      const q = a.getBoundingClientRect();
+      if (q.width < min - 0.5 || q.height < min - 0.5 || q.height > innerHeight * 0.6) continue;
+      const contains = q.left <= r.left + 1 && q.right >= r.right - 1 && q.top <= r.top + 1 && q.bottom >= r.bottom - 1;
+      if (!contains) continue;
+      if (a.matches('[role=link], [role=button], [data-href], [onclick], tr[data-href]') && getComputedStyle(a).cursor === "pointer") return a;
+      for (const o of a.querySelectorAll(":scope > a[href], :scope > * > a[href]")) {
+        if (o === el || o.contains(el)) continue;
+        const hb = W.__uiHitBox(o, o.getBoundingClientRect());
+        if (hb.l <= q.left + 1 && hb.r >= q.right - 1 && hb.t <= q.top + 1 && hb.b >= q.bottom - 1) return a;
+      }
+    }
+    return null;
+  };
   const groups = new Map();
   for (const el of Array.from(document.querySelectorAll(SEL)).slice(0, 1500)) {
     if (el.parentElement && el.parentElement.closest(SEL)) continue; // the outer control is the target
@@ -829,6 +847,9 @@ export const tapTargets = (page, { min = 40, hardBelow = 32 } = {}) => page.eval
     if (!box || r.right <= 0 || r.left >= vw) continue; // off the screen sideways: a carousel slide
     const w = Math.round(box.r - box.l), h = Math.round(box.b - box.t);
     if (w >= min - 0.5 && h >= min - 0.5) continue;
+    // 6.4.2 (WALKTHRU /admin/users): the row around it is the click target — a role=link / data-href row, or a row
+    // covered by a stretched link — and a finger anywhere on the row does what the name does: the row is measured
+    if (rowTarget(el, r)) continue;
     const name = ((el.getAttribute("aria-label") || el.textContent || el.getAttribute("title") || "").trim().replace(/\s+/g, " ").slice(0, 40)) || (el.tagName === "INPUT" ? el.type : el.getAttribute("role") || el.tagName.toLowerCase());
     const isHard = Math.min(w, h) < hardBelow;
     const sig = [el.tagName, typeof el.className === "string" ? el.className : "", h, isHard].join("|");

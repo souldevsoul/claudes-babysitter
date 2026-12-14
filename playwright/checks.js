@@ -213,13 +213,27 @@ window.__uiPainted = (el) => {
 window.__uiHitBox = (el, r = el.getBoundingClientRect()) => {
   let box = { l: r.left, t: r.top, r: r.right, b: r.bottom };
   const cs = getComputedStyle(el);
+  // 6.4.2 (WALKTHRU /admin/users: the name link carries after:absolute after:inset-0 and the row is position:relative —
+  // the whole row is the target): a ::before / ::after positioned absolutely is laid out in the control's containing
+  // block — the control itself when it is positioned, else its nearest positioned ancestor (not the page: an overlay
+  // over the whole page is not a hit area)
+  let cb = el, cbr = r;
+  if (!['relative', 'absolute', 'fixed', 'sticky'].includes(cs.position)) {
+    cb = null;
+    for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const ac = getComputedStyle(a);
+      if (ac.position !== 'static' || (ac.transform && ac.transform !== 'none') || /paint|layout|strict|content/.test(ac.contain || '')) { cb = a; break; }
+    }
+    if (cb) { cbr = cb.getBoundingClientRect(); if (cbr.height > innerHeight || cbr.width > document.documentElement.clientWidth + 1) cb = null; }
+  }
   for (const p of ['::before', '::after']) {
     const s = getComputedStyle(el, p);
     if (!s.content || s.content === 'none' || s.content === 'normal' || s.position !== 'absolute' || s.display === 'none' || s.pointerEvents === 'none') continue;
-    if (!['relative', 'absolute', 'fixed', 'sticky'].includes(cs.position)) continue;
+    if (!cb) continue;
     const w = parseFloat(s.width), h = parseFloat(s.height), L = parseFloat(s.left), T = parseFloat(s.top);
     if (![w, h, L, T].every(Number.isFinite)) continue;
-    const ox = r.left + (parseFloat(cs.borderLeftWidth) || 0), oy = r.top + (parseFloat(cs.borderTopWidth) || 0);
+    const ccs = cb === el ? cs : getComputedStyle(cb);
+    const ox = cbr.left + (parseFloat(ccs.borderLeftWidth) || 0), oy = cbr.top + (parseFloat(ccs.borderTopWidth) || 0);
     const pw = w + (parseFloat(s.paddingLeft) || 0) + (parseFloat(s.paddingRight) || 0), ph = h + (parseFloat(s.paddingTop) || 0) + (parseFloat(s.paddingBottom) || 0);
     box = { l: Math.min(box.l, ox + L), t: Math.min(box.t, oy + T), r: Math.max(box.r, ox + L + pw), b: Math.max(box.b, oy + T + ph) };
   }

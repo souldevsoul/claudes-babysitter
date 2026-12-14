@@ -2,6 +2,62 @@
 
 Earlier releases (4.11.1 and before) are described in the README under "What changed in …".
 
+## 6.4.2 — the fast budget from the first run; four WALKTHRU signed-in false alarms (2026-12-14)
+
+**The budget applies to a project with no timing.** 6.4.0–6.4.1 did not budget a fast run with no
+`.babysitter/timing.json` ("it measures, the next one plans"), so a project's first run ran almost like `--full`
+(WALKTHRU signed in: 71 of 288 tests in 74 min against a 20-min budget). Now the plan always applies; what the project
+never measured is estimated by `lib/cost-model.js`:
+1. **this Mac's history**, `~/.claudes-babysitter/timing-history.json` (`BABYSITTER_TIMING_HISTORY=<file>` / `off`):
+   after every page-engine run, each key's median of that run is added (15 kept per key). A run in the OS temp folder
+   (the tool's own tests) is not written.
+2. **the built-in table**, `lib/default-costs.json`: medians of 10 measured runs (WALKTHRU public, signed in and its
+   partial full run, QUOTEFIELD 6.1.1–6.4.1), per interactive check × viewport (390 / 768 / 1440) × audience (public |
+   signed in), the page tests' read-only time per viewport × audience, and each site-wide test's time per route it
+   covers. `node bin/cost-table.mjs <timing.json | dir> …` regenerates it.
+A missing key falls back to the check at that width, then anywhere, then 15 s; the same model fills in checks the
+project's own last run did not measure. The plan's fixed work is the prepare time already spent + every opened page's
+read-only time + the site-wide tests × the run's routes.
+
+**Re-planned from what the run measures.** As page tests and site-wide tests end, the work still ahead is scaled by
+actual / estimated so far (0.05–5× when the plan came from the cost model; 0.3–2× from the project's own run — the
+site-wide tests now count: `playwright/express.js` records each one's time); every open check is estimated from what
+the same check cost in this run at that width, else its estimate × how the checks that ran compare with theirs.
+**Planned vs actual** is a line of the summary's "Fast budget" block (planned of the budget, the source of the costs,
+the wall time and its distance from the budget, the checks' measured vs estimated time).
+
+**Measured** (test/fast-budget.test.mjs: the express fixture, 5 routes × 390 / 768 / 1440, one worker, no timing.json,
+history off — the built-in table plans): unbudgeted 7.9 min (5.5 min of it in the checks that act on pages); with
+`--fast-budget 4` **3.8 min (−4 %)**, 211 interactive cells run, 194 listed as `fast budget: not run`; the checks
+that ran took 1.5 min against 4.4 min estimated, and the run let more of them in as it learned that. A first version
+that scaled the site-wide tests by the page tests' ratio ended at 4.6 min (+15 %): the page tests read 3× faster than
+the table, the site-wide tests did not — they are now scaled by their own times, and the time after the last test
+(Playwright's report, the summary: 15 s) is reserved.
+
+**False alarms of the WALKTHRU signed-in run** (each with a seeded fixture, `test/fixtures/seeded/wt-pages.mjs`, beside
+the true positive that still fires; test/seeded-browser.test.mjs, test/seeded-defects.test.mjs):
+- **R2** on /admin/settings, /admin/credits, /work/settings (390 / 768): the pages live under the bottom bar's "More",
+  which is marked current; R2 read links only and wanted "Overview" / "Queue" lit. A menu trigger (a "More" tab, a
+  sheet / menu button, a group) marked current — aria-current, aria-selected, data-active / data-state=active, an
+  active class, aria-expanded, or the bar's active style (drawn unlike the plain tabs while sharing their classes) —
+  now lights the page when its menu holds it: when the page holds the menu (aria-controls, `<details>`) it must list
+  the route; when the sheet mounts on open, the page must have no item of its own. Still fire: nothing marked; a marked
+  "More" whose sheet does not list the page; a page with its own unlit tab.
+- **2.25** on the names in /admin/users: the name link carries `after:absolute after:inset-0` over a positioned row —
+  the whole row is the target. The hit box of a `::before` / `::after` is now laid out in the control's containing block
+  (its nearest positioned ancestor, not the page), and a row that is itself the target (role=link / role=button /
+  data-href / onclick with a pointer cursor, or covered by a link) is measured instead of the name. Still fire: a
+  stretched link whose row is not positioned, a plain name link. (3.5's open-menu tap targets share the measurement.)
+- **CT26** "move-in" / "move-out" (/signin "02.03.2025 move-in", /about "Move-in, move-out, before and after building
+  work"): a word + particle compound (move-in, drop-off, walk-through, top-up …) is copy unless the site uses it as a
+  path segment of a link or a route; and the parts of a comma list count only when every part is one token (a sentence
+  that lists is not a list of identifiers). Still fire: "image-synthesis" named elsewhere, "move-out" when
+  /services/move-out exists.
+- **C7**: after the click it waits up to 5 s for the address to change (or the window to go) — a cold production
+  server answered after the 1.2 s C7 waited — and the click no longer waits for the navigation it starts (Playwright's
+  click did, and timed out at 2.5 s). A click that could not be made is a "not tested" note, never "does nothing".
+  Still fire: a link that does nothing (after 5 s), a link that navigates under the open window.
+
 ## 6.4.1 — carousels first in the state walk; site-wide findings without a worker restart; cheaper A10 and CO1 (2026-12-11)
 
 **Lost finding back: the pack carousel on QUOTEFIELD /pricing at 390.** 6.3.1 reported 11 px pack labels after

@@ -113,6 +113,42 @@ try {
     }
     await page.setViewportSize({ width: 390, height: 800 });
   });
+  /* 6.4.2 — the WALKTHRU signed-in run's false alarms (test/fixtures/seeded/wt-pages.mjs), each beside its positive */
+  await t("6.4.2 R2: a page under a \"More\" tab marked current (aria-current / data-active with its sheet / the active style) is lit; no mark, a sheet without the page, or the page's own unlit tab still fire", async () => {
+    const r2 = async (p) => { await go(p); return D.litDecision(p, await I.menuItems(page)); };
+    for (const p of ["/wt/admin/settings", "/wt/admin/credits", "/wt/admin/help"]) assert.deepEqual(await r2(p), [], `${p}: ${JSON.stringify(await I.menuItems(page))}`);
+    for (const p of ["/wt/admin/billing", "/wt/admin/reports"]) { const f = await r2(p); assert.equal(f.length, 1, `${p}: ${JSON.stringify(f)}`); assert.match(f[0].what, /no menu item is lit .* "Overview" \(\/wt\/admin\)/); }
+    const q = await r2("/wt/admin/queue");
+    assert.equal(q.length, 1, JSON.stringify(q)); assert.match(q[0].what, /"Queue" \(\/wt\/admin\/queue\) leads here/);
+  });
+  await t("6.4.2 2.25: a name whose row is the target (stretched ::after over a positioned row, a role=link row, a link over the row) is not a small target; an unpositioned row and a plain name link still are", async () => {
+    const B = await import("../playwright/checks/boxes.js");
+    const names = (r) => [...r.hard, ...r.soft].map((f) => f.what.match(/^"([^"]+)"/)?.[1]);
+    await go("/wt/users");
+    const ok = await B.tapTargets(page);
+    assert.deepEqual(names(ok).filter((n) => /hana|kim|ola|dee|zed/.test(n || "")), [], JSON.stringify(ok));
+    await go("/wt/users-bad");
+    const bad = names(await B.tapTargets(page));
+    assert.ok(bad.includes("hana") && bad.includes("lee"), JSON.stringify(bad));
+  });
+  await t("6.4.2 CT26: prose that lists with commas (\"Move-in, move-out, before and after …\") gives no slug; a list of identifiers does", async () => {
+    const cp = await import("../playwright/checks/copy.js");
+    await go("/wt/about");
+    const slugs = (await cp.copyExtrasData(page)).slugs.map((x) => x.text);
+    assert.ok(!slugs.includes("move-out"), JSON.stringify(slugs));
+    assert.ok(slugs.includes("image-synthesis") && slugs.includes("audio-generation"), JSON.stringify(slugs));
+  });
+  await t("6.4.2 C7: a policy link whose page answers in 4.2 s (a cold server) is followed, not \"does nothing\"; a dead link and a link that leaves the window open still fire", async () => {
+    const A = await import("../playwright/acceptance.js");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await go("/wt/cookies");
+    const out = await A.dialogLinks(page, async () => { const open = await page.evaluate(() => document.getElementById("cs")?.open).catch(() => false); if (!open) await page.click("#manage").catch(() => { }); return page.evaluate(() => !!document.getElementById("cs")?.open).catch(() => false); });
+    await page.setViewportSize({ width: 390, height: 800 });
+    const w = out.map((f) => f.what);
+    assert.ok(!w.some((x) => /"Cookie policy"/.test(x)), w.join("\n"));
+    assert.ok(w.some((x) => /"Cookie terms" in the open dialog does nothing/.test(x)), w.join("\n"));
+    assert.ok(w.some((x) => /"Cookie list" in the open dialog opens \/wt\/cookie-list underneath/.test(x)), w.join("\n"));
+  });
   await ctx.close();
 } finally {
   await browser.close();

@@ -32,9 +32,49 @@ export const menuItems = (page) => page.evaluate((describeSrc) => {
     // that carries the logo (an image / svg), a home / logo / brand label or class
     if ((u.pathname.replace(/\/+$/, "") || "/") === "/" && kind !== "footer" && (a.querySelector("img, svg, picture") || /\b(home|logo|brand)\b/i.test(`${a.getAttribute("aria-label") || ""} ${a.getAttribute("title") || ""}`) || /logo|brand/i.test(`${a.getAttribute("class") || ""} ${a.id || ""}`))) continue;
     const m = menus.get(kind) || menus.set(kind, []).get(kind);
-    m.push({ path: u.pathname.replace(/\/+$/, "") || "/", label: (a.textContent || a.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 40), lit: lit(a), where: describe(a) });
+    m.push({ path: u.pathname.replace(/\/+$/, "") || "/", label: (a.textContent || a.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 40), lit: lit(a), where: describe(a), el: a });
   }
-  return [...menus.entries()].map(([menu, items]) => ({ menu, items }));
+  /* 6.4.2 (WALKTHRU /admin/settings, /work/settings: the page lives under the bottom bar's "More" tab, which IS marked
+     current; R2 counted links only and asked for "Overview"): the menu's triggers — a "More" tab, a menu / sheet
+     button, a group that opens — with whether they are marked current (aria-current, aria-selected, data-active /
+     data-state=active, an active class, aria-expanded on a group, or the active style: the trigger is drawn unlike the
+     menu's plain items while sharing their classes) and the paths of what they open when the page holds it (aria-controls,
+     a <details>), else null. */
+  const sig = (el) => { const cs = getComputedStyle(el); return `${cs.color}|${cs.fontWeight}|${cs.backgroundColor}`; };
+  const classes = (el) => new Set(String(typeof el.className === "string" ? el.className : el.getAttribute("class") || "").split(/\s+/).filter(Boolean));
+  const pathsIn = (root) => [...root.querySelectorAll("a[href]")].map((a) => { try { const u = new URL(a.getAttribute("href"), location.href); return u.origin === location.origin ? u.pathname.replace(/\/+$/, "") || "/" : null; } catch { return null; } }).filter(Boolean);
+  const triggers = new Map();
+  for (const b of document.querySelectorAll("button, [role=tab], [role=button], summary, a:not([href])")) {
+    if (!visible(b)) continue;
+    const kind = kindOf(b);
+    if (!kind || kind === "footer" || kind === "account") continue;
+    const label = (b.textContent || b.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 40);
+    const opens = b.hasAttribute("aria-haspopup") || b.hasAttribute("aria-expanded") || b.hasAttribute("aria-controls") || b.getAttribute("role") === "tab" || b.tagName === "SUMMARY" || /^(more|menu|all|other|…|\.\.\.)\b/i.test(label);
+    if (!opens) continue;
+    const ctl = b.getAttribute("aria-controls");
+    const region = (ctl && document.getElementById(ctl)) || (b.tagName === "SUMMARY" ? b.closest("details") : null);
+    const contains = region ? pathsIn(region) : null;
+    let litBy = null;
+    const ac = b.getAttribute("aria-current");
+    if (ac && ac !== "false") litBy = "aria-current";
+    else if (b.getAttribute("aria-selected") === "true") litBy = "aria-selected";
+    else if (b.getAttribute("data-active") === "true" || b.getAttribute("data-state") === "active" || b.hasAttribute("data-current")) litBy = "data-active";
+    else if (/(^|\s|-|_)(active|current|is-active|selected)(\s|$)/i.test(typeof b.className === "string" ? b.className : "")) litBy = "class";
+    else if (b.getAttribute("aria-expanded") === "true" && contains) litBy = "aria-expanded";
+    else {
+      const plain = (menus.get(kind) || []).filter((i) => !i.lit).map((i) => i.el);
+      const sigs = new Set(plain.map(sig));
+      if (plain.length >= 2 && sigs.size === 1 && !sigs.has(sig(b))) {
+        const mine = classes(b), theirs = classes(plain[0]);
+        const shared = [...mine].filter((c) => theirs.has(c)).length;
+        if (theirs.size && shared / Math.max(1, Math.min(mine.size, theirs.size)) >= 0.5) litBy = "style";
+      }
+    }
+    const t = triggers.get(kind) || triggers.set(kind, []).get(kind);
+    t.push({ label, lit: !!litBy, litBy, contains, where: describe(b) });
+  }
+  const kinds = new Set([...menus.keys(), ...triggers.keys()]);
+  return [...kinds].map((menu) => ({ menu, items: (menus.get(menu) || []).map(({ el, ...i }) => i), triggers: triggers.get(menu) || [] }));
 }, describe);
 
 /** Waits until scrollY has not moved for `quiet` ms (smooth scrolling, restoration), at most `max` ms. */

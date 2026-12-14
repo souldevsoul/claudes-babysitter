@@ -737,7 +737,7 @@ export async function cookieDecline(page, { acc = DEFAULTS, next = null } = {}) 
  * that covers the screen — the link looked dead). Each same-origin link of the open panel is clicked once.
  * `open` opens the panel (returns false when there is none).
  */
-export async function dialogLinks(page, open) {
+export async function dialogLinks(page, open, { wait = 5000 } = {}) {
     const out = [];
     const home = page.url();
     const links = await (async () => {
@@ -748,9 +748,14 @@ export async function dialogLinks(page, open) {
         if (page.url() !== home) { await page.goto(home, { waitUntil: "load" }).catch(() => { }); await page.waitForTimeout(400); }
         if (!(await open())) break;
         const loc = page.locator("[role=dialog] a[href], [role=alertdialog] a[href], dialog[open] a[href], [data-bs-cookie] a[href]").filter({ hasText: l.text }).filter({ visible: true }).first();
-        await loc.click({ timeout: 2500 }).catch(() => { });
-        await page.waitForTimeout(1200);
-        const moved = new URL(page.url()).pathname !== new URL(home).pathname;
+        // 6.4.2 (WALKTHRU, a production build started cold): the page behind the link took over 1.2 s to answer and C7
+        // said the link "does nothing". Now it waits up to `wait` ms for the address to change (or the dialog to go);
+        // a click that could not be made is a "not tested" note, never "does nothing".
+        // (the click itself must not wait for the navigation it starts: Playwright's click did, and timed out at 2.5 s)
+        let clickError = null;
+        await loc.click({ timeout: 2500, noWaitAfter: true }).catch((e) => { if (!/click action done/.test(String(e?.message || e))) clickError = e; });
+        if (clickError) { noteNotTested("C7", `"${l.text}" in the open dialog could not be clicked (${String(clickError.message || clickError).split("\n")[0].slice(0, 120)}) — not a finding; the link was not followed`); continue; }
+        const moved = await settleAfterClick(page, home, { wait });
         const cover = await page.evaluate(() => {
             const d = Array.from(document.querySelectorAll("[role=dialog], [role=alertdialog], dialog[open], [data-bs-cookie]")).filter((x) => window.__uiVisible(x));
             const vw = innerWidth * innerHeight;
@@ -764,6 +769,21 @@ export async function dialogLinks(page, open) {
     }
     if (page.url() !== home) await page.goto(home, { waitUntil: "load" }).catch(() => { });
     return out;
+}
+/**
+ * 6.4.2: after a click on a link in a dialog — waits until the address changes (then a moment for the dialog to close
+ * with it), or every dialog is gone, at most `wait` ms. → whether the page moved.
+ */
+export async function settleAfterClick(page, home, { wait = 5000, after = 900 } = {}) {
+    const from = new URL(home).pathname;
+    const end = Date.now() + wait;
+    await page.waitForTimeout(150);
+    for (;;) {
+        if (new URL(page.url()).pathname !== from) { await page.waitForLoadState("load", { timeout: Math.max(500, end - Date.now()) }).catch(() => { }); await page.waitForTimeout(after); return true; }
+        const open = await page.evaluate(() => Array.from(document.querySelectorAll("[role=dialog], [role=alertdialog], dialog[open], [data-bs-cookie]")).some((x) => window.__uiVisible(x))).catch(() => true);
+        if (!open || Date.now() >= end) return new URL(page.url()).pathname !== from;
+        await page.waitForTimeout(150);
+    }
 }
 /** Opens the cookie settings the way a visitor does: the banner's Manage / Settings, else the footer's "Cookie settings". */
 export async function openCookieSettings(page) {

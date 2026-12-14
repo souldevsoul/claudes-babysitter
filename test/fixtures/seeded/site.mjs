@@ -3,6 +3,7 @@
 import { createServer } from "node:http";
 import { deflateSync } from "node:zlib";
 import { QF_PAGES } from "./qf-pages.mjs";
+import { WT_PAGES, WT_DELAY } from "./wt-pages.mjs";
 
 // a grey PNG of any size (/img/<w>x<h>.png) for the 6.10 pages
 const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
@@ -81,13 +82,16 @@ Object.assign(PAGES, {
 });
 // 6.3.1: the QUOTEFIELD trial's false alarms and their true positives (qf-pages.mjs)
 Object.assign(PAGES, QF_PAGES);
+// 6.4.2: the WALKTHRU signed-in run's false alarms and their true positives (wt-pages.mjs)
+Object.assign(PAGES, WT_PAGES);
 export function start(port = 0) {
   const server = createServer((req, res) => {
     const im = req.url.match(/^\/img\/(\d+)x(\d+)\.png/);
     if (im) { res.writeHead(200, { "content-type": "image/png" }); return res.end(png(+im[1], +im[2])); }
-    const p = PAGES[req.url.split("?")[0]];
-    res.writeHead(p ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
-    res.end(p || "not found");
+    const path = req.url.split("?")[0];
+    const p = PAGES[path];
+    const send = () => { res.writeHead(p ? 200 : 404, { "content-type": "text/html; charset=utf-8" }); res.end(p || "not found"); };
+    if (WT_DELAY[path]) setTimeout(send, WT_DELAY[path]); else send();
   });
   return new Promise((ok) => server.listen(port, "127.0.0.1", () => ok({ url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() })));
 }
